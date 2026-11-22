@@ -66,7 +66,7 @@ function K.Register(id, e)
     -- its row of GSA1.CHARACTERS (replaced on a reload of this file), before the "?" (pinned by three tests: metal099e.md RM.15)
     local list = GSA1.CHARACTERS or {}
     GSA1.CHARACTERS = list
-    local row = { kind = base.kind, name = id, title = e.title, form = "skin", skin = id }
+    local row = { kind = base.kind, name = id, title = e.title, form = "skin", skin = id, custom = e.custom or nil }   -- 1.0.0-beta1b: custom = a skin from the skins folder (feat/cl_skinsfile.lua)
     local at, q
     for i, c in ipairs(list) do
         if c.name == id then at = i end
@@ -101,9 +101,41 @@ function K.ForCharacter(name)
     local out = { base }
     for _, id in ipairs(K.ORDER) do
         local e = K.SKINS[id]
-        if e and e.base == base then out[#out + 1] = id end
+        -- 1.0.0-beta1b (gsa1_100_skins.md 3.9.3, 3.9.4): a custom skin libsa1 refused (broken), one that waits for a free slot (waiting) and one turned off on the Mods page (off) are left out
+        if e and e.base == base and K.Usable(e) then out[#out + 1] = id end
     end
     return out
+end
+
+-- 1.0.0-beta1b: whether a skin may be listed and worn (a custom one not refused, not waiting, not turned off; every built-in skin)
+function K.Usable(e)
+    if type(e) ~= "table" then return false end
+    return not (e.custom and (e.broken or e.waiting or e.off))
+end
+
+-- 1.0.0-beta1b: a custom skin out of the registry (its entry, its place in K.ORDER, its GSA1.CHARACTERS row, its aliases); the built-in skins never. true | false, why
+function K.Unregister(id)
+    local e = K.SKINS[id]
+    if not e then return false, tostring(id) .. ": no such skin" end
+    if not e.custom then return false, tostring(id) .. ": a built-in skin is never unregistered" end
+    K.SKINS[id] = nil
+    for i, n in ipairs(K.ORDER) do
+        if n == id then
+            table.remove(K.ORDER, i)
+            break
+        end
+    end
+    local list = GSA1.CHARACTERS or {}
+    for i, c in ipairs(list) do
+        if c.name == id and c.form == "skin" then
+            table.remove(list, i)
+            break
+        end
+    end
+    for a, to in pairs(GSA1.CHARACTER_ALIASES or {}) do
+        if to == id then GSA1.CHARACTER_ALIASES[a] = nil end
+    end
+    return true
 end
 
 -- the place of a name in its base's list (1 = the character itself), and the list's length
@@ -122,6 +154,7 @@ end
 
 -- the skin's folder (14.1bg): garrysmod/data/gsa1/skins/<base>/<id> (a DATA path)
 function K.Folder(e)
+    if type(e.folder) == "string" and e.folder ~= "" then return e.folder end   -- 1.0.0-beta1b: a custom skin's folder as the scan found it (any case, spaces)
     return "gsa1/skins/" .. tostring(e.base) .. "/" .. tostring(e.id)
 end
 
@@ -146,8 +179,33 @@ local function pairs_of(t)
     return out
 end
 
+-- 1.0.0-beta1b (gsa1_100_skins.md 3.9.3, keys 6.3; frozen at r1b-gsa1-pure.done, sadc build/research/r100/r1b-gsa1/PURE_API.md): THE FILE BRANCH. A custom skin (source "file") is worn by its
+-- identity only: { source = "file", id = <identity>, base_kind = 0, upgrade_compat = 0 none | 1 partial | 2 full | 3 auto, glow_r, glow_g, glow_b (glow_color / 255; 0 when none or 000000),
+-- glow_inflate = 0.30 always, trail_r, trail_g, trail_b (trail_color / 255 when it has a hue; else 0) }. extra (feat/cl_skinsfile.lua's check, preload and pictures calls) adds files =
+-- { { name, data }, ... } (sorted), items = { text = <the data INI>, { kind, index, at, len }, ... } (a Mod Loader mod's) and the picture fields (pics, missing, pic_max:
+-- GSA1.SkinPics.DescFields). Without extra, the entry's prepare(e) runs first (the client's first use: the skin read and handed to libsa1 once a session; nil in the pure tests)
+K.UPGRADE_COMPAT = { none = 0, partial = 1, full = 2, auto = 3 }
+K.FILE_GLOW_INFLATE = 0.30          -- Metal Sonic's (keys 3.2): the shells never lie on the body
+local function rgb01(hex)
+    local r, g, b = hex_rgb(hex)
+    if not r then return 0, 0, 0 end
+    return r / 255, g / 255, b / 255
+end
+function K.FileDesc(skin, extra)
+    if extra == nil and type(skin.prepare) == "function" then skin.prepare(skin) end
+    local gr, gg, gb = rgb01(skin.glow_color)
+    local tr, tg, tb = 0, 0, 0
+    if skin.trail_color and not skin.trail_nohue then tr, tg, tb = rgb01(skin.trail_color) end
+    local d = { source = "file", id = skin.identity, base_kind = skin.base_kind or 0,
+                upgrade_compat = K.UPGRADE_COMPAT[skin.ini_upgrades or "auto"] or 3,
+                glow_r = gr, glow_g = gg, glow_b = gb, glow_inflate = K.FILE_GLOW_INFLATE, trail_r = tr, trail_g = tg, trail_b = tb }
+    for k, v in pairs(extra or {}) do d[k] = v end
+    return d
+end
+
 -- the flat table the module's extras.skin and gsa1.FrontendSkin read (src/module/skin_args.hpp). 1.0.0: id, base_kind and the trail's colour (libsa1 sa1_skin_desc's new fields; zero: none)
-function K.DescOf(skin)
+function K.DescOf(skin, extra)
+    if skin and skin.source == "file" then return K.FileDesc(skin, extra) end
     local parts = {}
     for _, p in ipairs(skin.rig.parts) do
         for i = 1, 4 do parts[#parts + 1] = p[i] end

@@ -208,6 +208,11 @@ local R = host_load(host_read(tests .. "/lua_mock_rt.lua"), "lua_mock_rt.lua")()
 local captures = 0
 local read_mode = "ok"         -- "ok" | "swap" (red and blue the other way round) | "none" (render.ReadPixel gives nothing) | "black"
 local model_capture, model_read = render.CapturePixels, render.ReadPixel
+local function gamma(v)
+    local x = (v / 255) ^ 2.2
+    x = x <= 0.0031308 and x * 12.92 or 1.055 * x ^ (1 / 2.4) - 0.055
+    return math.floor(255 * x + 0.5)
+end
 render.CapturePixels = function()
     if R.cur and string.find(R.cur.name, "_65_", 1, true) then captures = captures + 1 end
     return model_capture()
@@ -218,6 +223,11 @@ render.ReadPixel = function(x, y)
     if read_mode == "none" then return nil end
     if read_mode == "swap" then return b, g, r, a end
     if read_mode == "black" then return 0, 0, 0, 255 end
+    -- (land-b1b: the owner's game paints through its gamma curve, 255 * sRGB((v / 255) ^ 2.2), alpha untouched: 90 85 8 reads 90 84 2; "white" a white skin;
+    -- "off13" every colour 13 levels darker, one more than READBACK_TOL)
+    if read_mode == "gamma" then return gamma(r), gamma(g), gamma(b), a end
+    if read_mode == "white" then return 255, 255, 255, 255 end
+    if read_mode == "off13" then return math.max(0, r - 13), math.max(0, g - 13), math.max(0, b - 13), a end
     return r, g, b, a
 end
 T.probe = nil
@@ -277,6 +287,28 @@ first_use()
 run_until("0_65")
 check(lines[2] ~= nil and string.find(lines[2], "22 of 22 painted, but 8 of 8 texels read back wrong (skin65_", 1, true) ~= nil and string.find(lines[2], ": read 0 0 0 255, the module 65 ", 1, true) ~= nil
     and not string.find(lines[2], "swapped", 1, true), "a render target read back black: \"%s\"", tostring(lines[2]))
+-- land-b1b: the owner's game (beta 1a2's log: "5 of 8 texels read back wrong (mrd_064s_msyelw at 0,0: read 90 84 2 255, the module 90 85 8 255 ...): please report
+-- this line"): a drift the gamma curve explains is painted, said with the tolerance and why, never "please report this line"
+check(gamma(90) == 90 and gamma(85) == 84 and gamma(8) == 2 and gamma(222) == 223 and gamma(174) == 175 and T.READBACK_TOL == 12,
+    "(the curve gives the owner's two lines: 90 85 8 -> 90 84 2, 222 174 8 -> 223 175 2; T.READBACK_TOL %s)", tostring(T.READBACK_TOL))
+read_mode = "gamma"
+first_use()
+run_until("0_65")
+check(lines[2] ~= nil and string.find(lines[2], "skin textures: Mecha Sonic, archive 65: 22 of 22 made (painted; read back 8 of 8 texels as the module gives them, ", 1, true) == 1
+    and string.find(lines[2], " of them within the gamma drift (worst ", 1, true) ~= nil
+    and string.find(lines[2], " levels of 255, 12 allowed: Garry's Mod paints render targets through its gamma curve, which darkens dark colours by up to 9 levels); its batches: 1 textured, 0 white)", 1, true) ~= nil
+    and not string.find(lines[2], "please report", 1, true), "read back through the gamma curve (the owner's game): painted, the drift said with its tolerance: \"%s\"", tostring(lines[2]))
+read_mode = "white"
+first_use()
+run_until("0_65")
+check(lines[2] ~= nil and string.find(lines[2], "22 of 22 painted, but 8 of 8 texels read back wrong (skin65_", 1, true) ~= nil and string.find(lines[2], ": read 255 255 255 255, the module 65 ", 1, true) ~= nil
+    and string.find(lines[2], "; more than 12 of 255 off, more than Garry's Mod's gamma curve moves a colour; its batches: 1 textured, 0 white): please report this line", 1, true) ~= nil,
+    "a white skin is still caught: \"%s\"", tostring(lines[2]))
+read_mode = "off13"
+first_use()
+run_until("0_65")
+check(lines[2] ~= nil and string.find(lines[2], "22 of 22 painted, but ", 1, true) ~= nil and string.find(lines[2], "please report this line", 1, true) ~= nil,
+    "13 levels off (one past the tolerance) is still a fault: \"%s\"", tostring(lines[2]))
 read_mode = "none"
 first_use()
 run_until("0_65")

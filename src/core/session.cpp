@@ -1417,16 +1417,38 @@ static uint32_t draw_wrap(const sa1_draw &d, const Character &c)
         return WRAP_CLAMP_U | WRAP_CLAMP_V;
     }
     uint32_t w = 0;
+    // per axis: CLAMP clamps; FLIP without CLAMP mirrors (WRAP_FLIP_*: the doubled render target, the halved UVs); neither repeats
     if (d.material & SA1_MAT_CLAMP_U) {
         w |= WRAP_CLAMP_U;
+    } else if (d.material & SA1_MAT_FLIP_U) {
+        w |= WRAP_FLIP_U;
     }
     if (d.material & SA1_MAT_CLAMP_V) {
         w |= WRAP_CLAMP_V;
+    } else if (d.material & SA1_MAT_FLIP_V) {
+        w |= WRAP_FLIP_V;
     }
     if (d.material != 0 && SA1_MAT_FILTER(d.material) == 0) {
         w |= WRAP_POINT;
     }
     return w;
+}
+
+// 1.0.0-beta1b mirror fix: the range of a triangle draw's UVs on one axis (0 u, 1 v); true when one leaves [-0.001, 1.001] (build_batches' guard for
+// a material with both CLAMP and FLIP on that axis)
+static bool uv_leaves_unit(const sa1_draw &d, const Character &c, int axis, float &lo, float &hi)
+{
+    lo = 1e30f;
+    hi = -1e30f;
+    uint32_t end = std::min(d.first + d.count, c.r_triangles);
+    for (uint32_t t = d.first; t < end; t++) {
+        for (int k = 0; k < 3; k++) {
+            float x = c.r_tuv[(size_t)t * 6u + (size_t)k * 2u + (size_t)axis];
+            lo = std::min(lo, x);
+            hi = std::max(hi, x);
+        }
+    }
+    return lo < -0.001f || hi > 1.001f;
 }
 
 // 0.9.1, translucency T1 (sadc docs/research/gsa1_070_translucency.md section 7 with its review R2.1, R3.2, R3.3, R4).
@@ -1593,6 +1615,24 @@ void Session::build_batches(Character &c)
         uint8_t bs = pass ? d.blend_src : (uint8_t)SA1_BLEND_ONE, bd = pass ? d.blend_dst : (uint8_t)SA1_BLEND_ZERO;
         int32_t ar = textured ? d.archive : -1, tx = textured ? d.texture : -1;
         uint32_t wrap = textured ? draw_wrap(d, c) : 0u;
+        // 1.0.0-beta1b mirror fix: CLAMP and FLIP on one axis are drawn clamped (draw_wrap). Inside 0..1 clamp and mirror give the same texels; the
+        // first draw of a character whose UVs leave 0..1 on such an axis (where they differ) writes one session-log line, then the scan stops
+        if (textured && !c.mirror_clamp_logged && d.prim == SA1_PRIM_TRIANGLES &&
+            (((d.material & SA1_MAT_CLAMP_U) && (d.material & SA1_MAT_FLIP_U)) ||
+             ((d.material & SA1_MAT_CLAMP_V) && (d.material & SA1_MAT_FLIP_V)))) {
+            for (int axis = 0; axis < 2 && !c.mirror_clamp_logged; axis++) {
+                uint32_t cl = axis ? SA1_MAT_CLAMP_V : SA1_MAT_CLAMP_U, fl = axis ? SA1_MAT_FLIP_V : SA1_MAT_FLIP_U;
+                float lo = 0.0f, hi = 0.0f;
+                if ((d.material & cl) && (d.material & fl) && uv_leaves_unit(d, c, axis, lo, hi)) {
+                    c.mirror_clamp_logged = true;
+                    log_line(SA1_LOG_WARN, format("G-SA1 render: a material sets both clamp and mirror on %s and its UVs leave 0..1: drawn clamped "
+                                                  "(character kind %d, texture %d of archive %d, material %08X, %s %.3f .. %.3f); reported once per "
+                                                  "character", axis ? "V" : "U", c.kind, tx, ar, (unsigned)d.material, axis ? "v" : "u",
+                                                  (double)lo, (double)hi)
+                                               .c_str());
+                }
+            }
+        }
         // the blob shadow (libsa1's SA1_DRAW_SHADOW: OBJ_REGULAR's black "shadow" texture, SRC_ALPHA / INV_SRC_ALPHA,
         // the diffuse alpha 204) as a darkening mask (WRAP_MASK; sadc docs/research/gsa1_060_shadow.md G3)
         if ((d.flags & SA1_DRAW_SHADOW) && pass && textured && d.prim == SA1_PRIM_TRIANGLES &&
@@ -1841,6 +1881,10 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
         bool mask = (rb.wrap & WRAP_MASK) != 0;
         rb.need_normal = opt.lit && !(rb.flags & SA1_DRAW_UNLIT);
         rb.need_uv = rb.archive >= 0 || env;
+        // 1.0.0-beta1b mirror fix: a mirrored axis (WRAP_FLIP_U / _V) samples a render target twice the texture's size along it with plain repeat, so
+        // its UVs are halved here, the one place every draw path's UVs come from (EmitBatch, the static meshes, Character Select, the previews, the native
+        // mesh path, the depth materials); rb.uv is rebuilt from r_tuv on every call. x 1.0 is exact: the other batches' UVs stay bit for bit
+        const float su = (rb.wrap & WRAP_FLIP_U) ? 0.5f : 1.0f, sv = (rb.wrap & WRAP_FLIP_V) ? 0.5f : 1.0f;
         size_t v = 0;
         auto put = [&](const float *p, const float *n, float u, float tv, const uint8_t *col) {
             if (v >= nv) {
@@ -1852,8 +1896,8 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
                 u = 0.5f + 0.5f * dot3(n, R);
                 tv = 0.5f - 0.5f * dot3(n, U);
             }
-            rb.uv[v * 2u] = u;
-            rb.uv[v * 2u + 1u] = tv;
+            rb.uv[v * 2u] = u * su;
+            rb.uv[v * 2u + 1u] = tv * sv;
             std::memcpy(&rb.col[v * 4u], col, 4);
             if (white) {
                 rb.col[v * 4u] = rb.col[v * 4u + 1u] = rb.col[v * 4u + 2u] = 255;

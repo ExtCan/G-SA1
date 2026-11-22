@@ -9,6 +9,10 @@
  *   host_write(text)                       host_clock() -> seconds (QueryPerformanceCounter)
  *   host_list(dir, pattern) -> { file names }   (the files - not directories - of dir matching pattern, e.g. "*.lua";
  *                                               lua_mock.lua's file.Find: the addon's feature files, G0)
+ *   host_list(dir, pattern, 1) -> { folder names }   (1.0.0-beta1b: the folders, "." and ".." left out; the custom skins' DATA tree, G6)
+ *   host_stat(path) -> size, mtime, isdir | nil     (1.0.0-beta1b; mtime in seconds since 1970)
+ *   host_mkdir(path), host_writefile(path, bytes), host_remove(path) -> true | false
+ *                                          (1.0.0-beta1b: the Mods page's live test; ONLY a path with "/test_skins" in it, so a test can never touch anything else)
  *   arg = { ... }                          the command line after the script
  * (sadc docs/research/gsa1_lsd_lag.md 6.5: the session log test; round 4c.)
  */
@@ -100,12 +104,14 @@ static int host_read(lua_State *L)
     return 1;
 }
 
-/* host_list(dir, pattern) -> array of the names of the files in dir that match pattern (FindFirstFile), sorted */
+/* host_list(dir, pattern [, 1]) -> array of the names of the files (1: the folders) in dir that match pattern (FindFirstFile), sorted */
 static int cmp_names(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 static int host_list(lua_State *L)
 {
     const char *dir = p_lua_tolstring(L, 1, NULL);
     const char *pat = p_lua_tolstring(L, 2, NULL);
+    const char *kind = p_lua_tolstring(L, 3, NULL);
+    int folders = kind && kind[0] == '1';
     char path[2048];
     char *names[512];
     int n = 0, i;
@@ -117,7 +123,9 @@ static int host_list(lua_State *L)
     h = FindFirstFileA(path, &fd);
     if (h == INVALID_HANDLE_VALUE) return 1;
     do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < 512) names[n++] = _strdup(fd.cFileName);
+        int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (isdir && (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, ".."))) continue;
+        if (isdir == folders && n < 512) names[n++] = _strdup(fd.cFileName);
     } while (FindNextFileA(h, &fd));
     FindClose(h);
     qsort(names, (size_t)n, sizeof names[0], cmp_names);
@@ -126,6 +134,60 @@ static int host_list(lua_State *L)
         p_lua_rawseti(L, -2, i + 1);
         free(names[i]);
     }
+    return 1;
+}
+
+/* host_stat(path) -> size, mtime (s since 1970), isdir | nil */
+static int host_stat(lua_State *L)
+{
+    const char *path = p_lua_tolstring(L, 1, NULL);
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    ULARGE_INTEGER t;
+    if (!path || !GetFileAttributesExA(path, GetFileExInfoStandard, &a)) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    t.LowPart = a.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = a.ftLastWriteTime.dwHighDateTime;
+    p_lua_pushnumber(L, (double)(((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow));
+    p_lua_pushnumber(L, (double)(t.QuadPart / 10000000ULL) - 11644473600.0);
+    p_lua_pushnumber(L, (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+    return 3;
+}
+
+/* the live test's writers: only a path with "/test_skins" in it (a test folder under build/), never anything else */
+static int test_path(const char *p) { return p && (strstr(p, "/test_skins") || strstr(p, "\\test_skins")); }
+static void push_bool(lua_State *L, int b)
+{
+    if (b) p_lua_pushnumber(L, 1); else p_lua_pushnil(L);
+}
+static int host_mkdir(lua_State *L)
+{
+    const char *path = p_lua_tolstring(L, 1, NULL);
+    push_bool(L, test_path(path) && (CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS));
+    return 1;
+}
+static int host_writefile(lua_State *L)
+{
+    size_t n = 0;
+    const char *path = p_lua_tolstring(L, 1, NULL);
+    const char *b = p_lua_tolstring(L, 2, &n);
+    FILE *f;
+    int ok = 0;
+    if (test_path(path) && b && (f = fopen(path, "wb")) != NULL) {
+        ok = fwrite(b, 1, n, f) == n;
+        ok = (fclose(f) == 0) && ok;
+    }
+    push_bool(L, ok);
+    return 1;
+}
+static int host_remove(lua_State *L)
+{
+    const char *path = p_lua_tolstring(L, 1, NULL);
+    DWORD at = path ? GetFileAttributesA(path) : INVALID_FILE_ATTRIBUTES;
+    int ok = 0;
+    if (test_path(path) && at != INVALID_FILE_ATTRIBUTES) ok = (at & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryA(path) : DeleteFileA(path);
+    push_bool(L, ok);
     return 1;
 }
 
@@ -200,6 +262,14 @@ int main(int argc, char **argv)
     p_lua_setfield(L, LUA_GLOBALSINDEX, "host_clock");
     p_lua_pushcclosure(L, host_list, 0);
     p_lua_setfield(L, LUA_GLOBALSINDEX, "host_list");
+    p_lua_pushcclosure(L, host_stat, 0);
+    p_lua_setfield(L, LUA_GLOBALSINDEX, "host_stat");
+    p_lua_pushcclosure(L, host_mkdir, 0);
+    p_lua_setfield(L, LUA_GLOBALSINDEX, "host_mkdir");
+    p_lua_pushcclosure(L, host_writefile, 0);
+    p_lua_setfield(L, LUA_GLOBALSINDEX, "host_writefile");
+    p_lua_pushcclosure(L, host_remove, 0);
+    p_lua_setfield(L, LUA_GLOBALSINDEX, "host_remove");
     p_lua_createtable(L, argc, 0);
     for (i = 2; i < argc; i++) {
         p_lua_pushstring(L, argv[i]);

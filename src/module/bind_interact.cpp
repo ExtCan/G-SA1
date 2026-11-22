@@ -459,9 +459,15 @@ GSA1_FN(gsa1_interact_SetCharOption)
 {
     int32_t id = 0, value = 0;
     uint32_t option = 0;
-    if (!char_arg(LUA, 1, id) || !arg_u32(LUA, 2, option, 64) || !arg_int(LUA, 3, value, -1000000.0, 1000000.0)) {
+    double v = 0.0;
+    // (jit-gsa1, sadc docs/research/gsa1_100_jitter.md 4.8: a whole number -1000000 .. 4294967295, as SetGameOption's (bind_charopt.cpp); one past 2^31 - 1 goes
+    // to libsa1 as its 32 bits. Beta 1b took -1000000 .. 1000000 only, which refused a render option with SA1_SKIN_ANIM_NO_RIMS 0x1000000 or PLANT_FLOOR
+    // 0x2000000 (or beta 1c's bits from 20 up) WHOLE; every value it took is passed exactly as before)
+    if (!char_arg(LUA, 1, id) || !arg_u32(LUA, 2, option, 64) || !arg_number(LUA, 3, v) || !(v >= -1000000.0 && v <= 4294967295.0) ||
+        v != std::floor(v)) {
         return push_nil_msg(LUA, "SetCharOption(id, option, value)");
     }
+    value = v >= 2147483648.0 ? (int32_t)(uint32_t)v : (int32_t)v;
     sa1_context *ctx = ready_ctx();
     if (!ctx) {
         return push_nil_msg(LUA, "G-SA1 is not initialised", "not_ready");

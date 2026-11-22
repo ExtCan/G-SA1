@@ -15,6 +15,11 @@
 --     material into a 16 x 4 target and read there, so it also sees what the material samples. The make reads them the same way right after its read of the page (what the checks compare
 --     with: like with like), and the canary is compared with what it read at the page's make, not with the painted colour; the log says what the first read cost;
 --   * THE FALLBACK: a picture that reads changed, black or not at all is never drawn again: the game's own name or plate is (never a black square), the log says why, and it is made again once.
+-- 1.0.0-beta1b (lane r1b-gsa1b; sadc docs/research/gsa1_100_skins.md 3.9.4, 3.9.9 with RS2.2, RS2.10, RS2.20; the owner's answer 36): CUSTOM SKINS (e.custom, feat/cl_skinsfile.lua) go the same
+-- way: their made names and plates through this atlas path with its self-check and its fallback, unchanged. Their own words decide (sh_skinhud.lua H.Wants): their own name.png / nameplate.png
+-- only with auto_generate_* false, and a missing, unreadable or wrongly copied one gives the made picture with one "skins" line; forget_made and H.Remake never read, write or delete anything in
+-- a custom skin's folder (generated.txt included); a line never carries a Mod Loader mod's own words (H.LogName, H.LogText); a changed entry (a rescan, the Mods page's plate switch) is made
+-- again (H.Forget). Metal Sonic's and Mecha Sonic's path is beta 1a2's byte for byte.
 GSA1 = GSA1 or {}
 local H = GSA1.SkinHud
 if not H then error("gsa1/feat/sh_skinhud.lua did not load: the skins' pictures need it") end
@@ -34,8 +39,17 @@ H.check = H.check or { period = H.CHECK_PERIOD, reads = 0 }
 local BLACK = { r = 0, g = 0, b = 0, a = 255 }
 local WHICH = { "name", "plate" }
 
-local function title(e) return tostring(e and e.title or "?") end
+-- (1.0.0-beta1b [RS2.10]: a custom skin named by a mod is named by its folder in every line)
+local function title(e) return e and H.LogName(e) or "?" end
 local function what(which) return which == "name" and "name" or "nameplate" end
+-- 1.0.0-beta1b: answer 36's lines and self-check 10 (kind "skins", as every custom skin's line: gsa1_100_skins.md 5), each once a skin, picture and reason
+local function slog(key, fmt, ...)
+    if key then
+        if H.said[key] then return end
+        H.said[key] = true
+    end
+    if GSA1.Log then GSA1.Log("skins", fmt, ...) end
+end
 
 local function queue(id, which, path, how)
     for _, j in ipairs(H.queue) do
@@ -60,8 +74,10 @@ local function record(id, which)
     return s
 end
 
--- beta 1's made files of a skin (in generated.txt and not newer than it): deleted once; the list keeps only what is still G-SA1's (nothing, from beta 1a on). A newer file of that name is the owner's
+-- beta 1's made files of a skin (in generated.txt and not newer than it): deleted once; the list keeps only what is still G-SA1's (nothing, from beta 1a on). A newer file of that name is the owner's.
+-- 1.0.0-beta1b [RS2.2]: never for a custom skin (beta 1 made nothing there; a generated.txt in it came with the owner's copy of a folder: nothing of it is read, deleted or written)
 local function forget_made(P, e)
+    if e.custom then return end
     if H.said["old_" .. e.id] then return end
     H.said["old_" .. e.id] = true
     local text = file.Read(P.list, "DATA")
@@ -89,20 +105,78 @@ local function forget_made(P, e)
     if #kept > 0 then log("%s: %s newer than generated.txt: yours, used as it is", title(e), table.concat(kept, " and ")) end
 end
 
--- a skin was shown: its two pictures queued (made, or the owner's own copied)
+-- 1.0.0-beta1b: what a custom skin's pictures were made from (kept on its H.mats row). The Mods page's choices and answer 41's plate switch change the entry in place: compared field by field each
+-- draw (nothing is made a frame). A rescan that read the folder again gives a new entry: then once, the same fields and the size and time of its own pictures' files; only a change makes them again
+local function files_sig(e)
+    local P = H.Paths(e)
+    if not P then return "" end
+    local function one(p)
+        if not p then return "-" end
+        return string.format("%d:%d", tonumber(file.Size and file.Size(p, "DATA")) or -1, tonumber(file.Time and file.Time(p, "DATA")) or 0)
+    end
+    return one(P.name) .. "|" .. one(P.plate)
+end
+local function remember(t, e)
+    local pb = e.pic_bad
+    t.e, t.n, t.p, t.c, t.ti, t.fo = e, e.char_name, e.char_nameplate, e.char_color, e.title, e.folder
+    t.an, t.ap, t.ln, t.lp = e.auto_generate_name, e.auto_generate_nameplate, e.name_tex_location, e.nameplate_tex_location
+    t.pbn, t.pbp = type(pb) == "table" and pb.name or nil, type(pb) == "table" and pb.plate or nil
+    t.f = files_sig(e)
+end
+local function same(t, e)
+    local pb = e.pic_bad
+    return t.n == e.char_name and t.p == e.char_nameplate and t.c == e.char_color and t.ti == e.title and t.fo == e.folder and t.an == e.auto_generate_name
+        and t.ap == e.auto_generate_nameplate and t.ln == e.name_tex_location and t.lp == e.nameplate_tex_location
+        and t.pbn == (type(pb) == "table" and pb.name or nil) and t.pbp == (type(pb) == "table" and pb.plate or nil)
+end
+local function stale(t, e)
+    if t.e == e then return not same(t, e) end
+    if not (same(t, e) and t.f == files_sig(e)) then return true end
+    t.e = e                                 -- (the same pictures: the new entry adopted, nothing made again)
+    return false
+end
+
+-- 1.0.0-beta1b: a skin's two pictures forgotten (its job, its queue, what may be drawn): made again when it is next shown. No file is touched. -> true when there was something to forget
+function H.Forget(id)
+    if id == nil then return false end
+    local had = H.mats[id] ~= nil or H.state[id] ~= nil
+    H.mats[id], H.state[id] = nil, nil
+    for i = #H.queue, 1, -1 do
+        if H.queue[i].id == id then
+            table.remove(H.queue, i)
+            had = true
+        end
+    end
+    if H.job and H.job.id == id then
+        H.job = nil
+        had = true
+    end
+    return had
+end
+
+-- a skin was shown: its two pictures queued (made, or the owner's own copied). 1.0.0-beta1b: a custom skin by answer 36 (H.Wants with the scan's verdict of its HUD pictures, e.pic_bad), one
+-- "skins" line for each picture it does not use and each it cannot; with no place for a picture (none it can read) its made one all the same (and, when it asked for its own, that line too)
 function H.Want(e)
     if not (e and e.id) or H.mats[e.id] then return end
     local t = { name = false, plate = false }
     H.mats[e.id] = t
     H.state[e.id] = H.state[e.id] or {}
+    if e.custom then remember(t, e) end
     local P = H.Paths(e)
     if not P then return end
     forget_made(P, e)
     for _, which in ipairs(WHICH) do
         local path = P[which]
         if path then
-            local w = H.Wants(e, which, file.Exists(path, "DATA") == true)
+            local bad = e.custom and type(e.pic_bad) == "table" and e.pic_bad[which] or nil
+            local w, why = H.Wants(e, which, file.Exists(path, "DATA") == true, bad)
+            if why and e.custom then slog("a36_" .. e.id .. "_" .. which .. "_" .. tostring(why), "%s", H.Line36(e, which, why, H.Rel(e, path))) end
             if w ~= "none" then queue(e.id, which, path, w) end
+        elseif e.custom then
+            -- (repair: no place it reads; when the skin asks for its own picture (auto_generate_* false), answer 36's one line says so, never silent)
+            local _, why = H.Wants(e, which, false, nil)
+            if why == "missing" then slog("a36_" .. e.id .. "_" .. which .. "_noplace", "%s", H.Line36(e, which, "noplace")) end
+            queue(e.id, which, nil, "make")
         end
     end
 end
@@ -112,6 +186,10 @@ end
 function H.Picture(id, which)
     local e = K and K.SKINS and K.SKINS[id]
     if not e then return nil end
+    if e.custom then
+        local t0 = H.mats[id]
+        if t0 and stale(t0, e) then H.Forget(id) end
+    end
     if not H.mats[id] then H.Want(e) end
     local t = H.mats[id]
     local pic = t and t[which]
@@ -126,7 +204,7 @@ function H.Picture(id, which)
             queue(id, which, s.path, s.how)
             return nil
         end
-        if not (Tx.Handing and Tx.Handing()) then return nil end
+        if not (Tx.Handing and Tx.Handing()) and not (s.own_ok and Tx.check and Tx.check.state == nil) then return nil end
     end
     return pic
 end
@@ -161,6 +239,18 @@ function H.Shown(id, which, gname, archive, tex, kind)
         local e = K and K.SKINS and K.SKINS[id]
         log("skin %s drawn for %s on Character Select (%s, a picture of %d x %d on text page %d, drawn as the bar's labels are, in place of the game's %s; checked once a second while shown)", which == "name" and "name" or "plate",
             title(e), s.how == "load" and ("your own " .. tostring(H.Base(s.path))) or "made", pic.w or 0, pic.h or 0, pic.page and pic.page.index or 0, tostring(gname))
+        -- 1.0.0-beta1b SELF-CHECK 10 ([RS2.20]): the first draw of a custom skin's own picture says what its copy read back against the file (sh_skinhud.lua H.OwnSamples), once a make
+        local o = s.own10
+        if o then
+            s.own10 = nil
+            if o.k > 0 then
+                slog(nil, "self-check: %s: your own %s (%d x %d, %d bytes) copied into the text pictures' atlas (page %d): read back %d of %d texels as the file has them (%d by their alpha only, clear in the file); drawn on Character Select",
+                    title(e), o.rel, o.w, o.h, o.bytes, pic.page and pic.page.index or 0, o.ok, o.k, o.clear)
+            else
+                slog(nil, "self-check: %s: your own %s (%s bytes) copied into the text pictures' atlas (page %d); drawn on Character Select; its texels not compared with the file here (%s)",
+                    title(e), o.rel, tostring(o.bytes), pic.page and pic.page.index or 0, tostring(o.why))
+            end
+        end
     end
 end
 
@@ -335,16 +425,76 @@ local function paint_file(Tx, job)
     if not ok then return false, tostring(err) end
     local cx, cy = H.ClearPoint(L)
     local mx, my = math.floor(L.w / 2), math.floor(L.h / 2)
+    -- 1.0.0-beta1b SELF-CHECK 10 (a custom skin's own picture): the 4 x 2 grid's texels too, in the same read, against the file's own (its size from the material: nil, not compared)
+    local samples, fw, fh = nil, nil, nil
+    if job.custom then
+        local okw, w = pcall(function() return png:Width() end)
+        local okh, h = pcall(function() return png:Height() end)
+        if not (okw and okh and tonumber(w) and tonumber(h)) then
+            local okt, tex = pcall(function() return png:GetTexture("$basetexture") end)
+            if okt and tex then
+                okw, w = pcall(function() return tex:Width() end)
+                okh, h = pcall(function() return tex:Height() end)
+            end
+        end
+        if okw and okh and tonumber(w) and tonumber(h) then
+            fw, fh = tonumber(w), tonumber(h)
+            samples = H.OwnSamples(L, fw, fh)
+        end
+    end
     local got = Tx.ReadPic(pic, function(read)
         local _, _, _, a1 = read(1, 1)
         local r2, g2, b2, a2 = read(cx, cy)
         local r3, g3, b3, a3 = read(mx, my)
         if r2 == nil or r3 == nil then return nil end
-        return { a = a1, clear = { r2, g2, b2, a2 or 255 }, clearAt = { cx, cy }, ink = { mx, my, r3, g3, b3, a3 or 255 } }
+        local res = { a = a1, clear = { r2, g2, b2, a2 or 255 }, clearAt = { cx, cy }, ink = { mx, my, r3, g3, b3, a3 or 255 } }
+        if samples then
+            res.own = {}
+            for i, sp in ipairs(samples) do
+                local r, g, b, a = read(sp.x, sp.y)
+                if r == nil then return nil end
+                res.own[i] = { r, g, b, a or 255 }
+            end
+        end
+        return res
     end)
     if not got then return false, "not readable here (render.ReadPixel gave nothing): only a picture that read back right is drawn" end
     local own = png.GetColor and png:GetColor(0, 0)
     job.info = string.format("your own %s (a corner's alpha %s, %s in the file)", tostring(H.Base(job.path)), tostring(got.a), tostring(own and own.a))
+    if job.custom then
+        local o = { rel = H.Rel(job.e, job.path), bytes = tonumber(file.Size and file.Size(job.path, "DATA")) or -1, w = fw or 0, h = fh or 0, k = 0, ok = 0, clear = 0 }
+        if not samples then
+            o.why = "its size is not known here"
+        elseif not png.GetColor then
+            o.why = "IMaterial:GetColor is not there"
+        else
+            local cmp, why = pcall(function()
+                for i, sp in ipairs(samples) do
+                    local cols = {}
+                    for fy = sp.y0, sp.y1 do
+                        for fx = sp.x0, sp.x1 do
+                            local c = png:GetColor(fx, fy)
+                            if not c then error("no colour at " .. fx .. "," .. fy) end
+                            cols[#cols + 1] = { c.r, c.g, c.b, c.a or 255 }
+                        end
+                    end
+                    local good, clear = H.OwnTexelOk(got.own[i], cols)
+                    o.k = o.k + 1
+                    if good then o.ok = o.ok + 1 end
+                    if clear then o.clear = o.clear + 1 end
+                end
+            end)
+            if not cmp then
+                o.k, o.ok, o.clear, o.why = 0, 0, 0, "the file's texels cannot be read here: " .. tostring(why)
+            end
+        end
+        if o.k > 0 and o.ok < o.k then
+            job.own_line = string.format("self-check: %s: your own %s (%d x %d, %d bytes) copied into the text pictures' atlas differs: read back %d of %d texels as the file has them: the made %s is shown instead",
+                title(job.e), o.rel, o.w, o.h, o.bytes, o.ok, o.k, what(job.which))
+            return false, string.format("its copy read back %d of %d texels as the file has them", o.ok, o.k)
+        end
+        job.own10 = o
+    end
     return true, got
 end
 
@@ -396,6 +546,9 @@ local function finish(Tx, job, e, t)
     if page.canary0 == nil and Tx.NoteCanary then Tx.NoteCanary(page, ref.canary) end        -- (the page's make read nothing: this read is the reference, by cl_text.lua's rule)
     local s = record(job.id, which)
     s.pic, s.how, s.path, s.L, s.bad = pic, job.how, job.path, L, nil
+    s.own10 = job.own10                     -- (1.0.0-beta1b: self-check 10's numbers, said at the picture's first draw)
+    -- (repair: a custom skin's own picture whose 8 texels read back as the file has them, alpha included: its copy keeps the file's alpha, so it may be drawn before the text pictures' alpha check)
+    s.own_ok = job.custom == true and job.how == "load" and job.own10 ~= nil and job.own10.k > 0 and job.own10.ok == job.own10.k
     s.made = { clear = ref.clear, clearAt = got.clearAt, ink = ref.ink, inkAt = { got.ink[1], got.ink[2] }, clear_alpha_only = job.how ~= "load", pclear = ref.pclear, pink = ref.pink }
     s.first, s.last, s.used, s.shown, s.next, s.kept, s.drawn = nil, nil, nil, nil, nil, false, false
     -- what the page's material samples at the make: the self-check compares with it (one line if it is not the page's own target here)
@@ -411,7 +564,7 @@ local function finish(Tx, job, e, t)
     local info = job.info
     if job.how ~= "load" then
         local fname = job.fkey and Tx.FONTS[job.fkey] and Tx.FONTS[job.fkey].title or ("today's " .. tostring(job.font))
-        info = string.format("\"%s\" in %s, letters in rows %d..%d (the game's own: %d..%d), columns %s..%s%s; a clear corner's alpha %d", job.text, fname, got.top, got.bot, L.rows[1], L.rows[2],
+        info = string.format("%s in %s, letters in rows %d..%d (the game's own: %d..%d), columns %s..%s%s; a clear corner's alpha %d", H.LogText(e, which, job.text), fname, got.top, got.bot, L.rows[1], L.rows[2],
             tostring(got.left), tostring(got.right), job.note or "", got.corner or -1)
     end
     local asis = same4(ref.clear, ref.pclear) and same4(ref.ink, ref.pink)
@@ -419,7 +572,8 @@ local function finish(Tx, job, e, t)
         title(e), what(which), page.index or 0, L.w, L.h, pic.x, pic.y, L.s, job.paints or 1, (job.paints or 1) > 1 and "s" or "", (job.paints or 1) > 1 and "s" or "", job.paints or 1,
         (job.paints or 1) > 1 and "s" or "", tostring(info), s.made.clearAt[1], s.made.clearAt[2], H.RGBA(s.made.clear), s.made.inkAt[1], s.made.inkAt[2], H.RGBA(s.made.ink),
         asis and " as the page holds them" or string.format(" (the page itself holds %s and %s)", H.RGBA(ref.pclear), H.RGBA(ref.pink)))
-    if Tx.check and Tx.check.state == nil then
+    -- (repair: never on a custom skin's own picture: its corners are the owner's, not known clear, and a "bad" verdict would end every text picture of the session; the next made one is checked)
+    if Tx.check and Tx.check.state == nil and not (job.custom and job.how == "load") then
         job.step = "atlas"
         return "more"
     end
@@ -444,6 +598,7 @@ local function step(job)
         return "done"
     end
     if job.step == "first" then
+        job.e, job.custom, job.own10, job.own_line = e, e.custom == true, nil, nil    -- (1.0.0-beta1b: self-check 10 for a custom skin's own picture)
         local bw, bh = Tx.PageBound()
         local s = H.AtlasScale(ScrW and ScrW(), ScrH and ScrH(), bw, Tx.MaxPicH(bh))
         local L = H.Layout(job.which, s)
@@ -521,8 +676,23 @@ function H.Step()
     if res == "more" then return end
     H.job = nil
     if res == "done" or res == "drop" then return end
-    H.stats.failed = H.stats.failed + 1
     local e = K and K.SKINS and K.SKINS[job.id]
+    -- 1.0.0-beta1b ANSWER 36: a custom skin's own picture that does not load, cannot be read back or reads back otherwise than the file: its made picture instead (never the game's), one line
+    if job.how == "load" and e and e.custom then
+        H.stats.own_failed = (H.stats.own_failed or 0) + 1
+        if job.own_line then
+            slog(nil, "%s", job.own_line)
+        else
+            local why = tostring(err)
+            if job.path and string.sub(why, 1, #job.path + 1) == job.path .. " " then why = string.sub(why, #job.path + 2) end    -- ("<path> does not load as a picture": the place is said once)
+            slog("a36_" .. tostring(job.id) .. "_" .. job.which .. "_load_" .. why, "%s", H.Line36(e, job.which, why, H.Rel(e, job.path)))
+        end
+        local t = H.mats[job.id]
+        if t then t[job.which] = false end
+        queue(job.id, job.which, job.path, "make")
+        return
+    end
+    H.stats.failed = H.stats.failed + 1
     local t = H.mats[job.id]
     if t then t[job.which] = false end
     local s = H.state[job.id] and H.state[job.id][job.which]
@@ -766,19 +936,22 @@ function H.Remake()
         local e = K.SKINS[id]
         local P = e and H.Paths(e)
         if P then
-            local set = H.ParseGenerated(file.Read(P.list, "DATA"))
-            local tl = file.Time and file.Time(P.list, "DATA") or 0
-            for name in pairs(set) do
-                local path = P.dir .. "/" .. name
-                if file.Exists(path, "DATA") and H.IsMade(set, name, file.Time and file.Time(path, "DATA") or 0, tl) then
-                    file.Delete(path)
-                    n = n + 1
+            -- (1.0.0-beta1b [RS2.2]: a custom skin's folder is never read, written or deleted in: only its pictures made again)
+            if not e.custom then
+                local set = H.ParseGenerated(file.Read(P.list, "DATA"))
+                local tl = file.Time and file.Time(P.list, "DATA") or 0
+                for name in pairs(set) do
+                    local path = P.dir .. "/" .. name
+                    if file.Exists(path, "DATA") and H.IsMade(set, name, file.Time and file.Time(path, "DATA") or 0, tl) then
+                        file.Delete(path)
+                        n = n + 1
+                    end
                 end
+                if next(set) then file.Write(P.list, H.FormatGenerated({})) end
             end
-            if next(set) then file.Write(P.list, H.FormatGenerated({})) end
             H.mats[id], H.state[id] = nil, nil
             H.said["old_" .. id] = true
-            H.Want(e)
+            if not (e.custom and (e.broken or e.waiting or e.off)) then H.Want(e) end
         end
     end
     H.stats.deleted = H.stats.deleted + n

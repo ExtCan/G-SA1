@@ -1636,7 +1636,7 @@ function Fo.SpawnerClasses()
     -- 0.9.9h: then each skin whose base can follow (Metal Sonic), with a module that dresses followers
     if gsa1 and gsa1.FOLLOWER and gsa1.FOLLOWER.SKIN then
         for _, d in ipairs(Fo.SkinDefs()) do
-            if allowed[d.kind] == true then out[#out + 1] = Fo.SkinSpawnerClass(d) end
+            if allowed[d.kind] == true and not d.custom then out[#out + 1] = Fo.SkinSpawnerClass(d) end   -- (1.0.0-beta1b: a custom skin: the Followers page and the console)
         end
     end
     return out

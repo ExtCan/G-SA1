@@ -321,7 +321,10 @@ local function verify_rts(kind, a)
                 for x = 0, e.rt.w - 1 do
                     texels = texels + 1
                     local pr, pg, pb, pa = e.rt:Get(x, y)
-                    local er, eg, eb, ea = gsa1.TexturePixel(kind, a, e.index, x, y)
+                    -- (the mirror fix: a mirrored target, twice the texture along a mirrored axis, holds the texture's mirror image there)
+                    local ox = (e.fu and x >= e.info.w) and (2 * e.info.w - 1 - x) or x
+                    local oy = (e.fv and y >= e.info.h) and (2 * e.info.h - 1 - y) or y
+                    local er, eg, eb, ea = gsa1.TexturePixel(kind, a, e.index, ox, oy)
                     if not (er ~= nil and pa == ea and (ea == 0 or (pr == er and pg == eg and pb == eb))) then
                         bad = bad + 1
                         first = first or string.format("%s (%d,%d): painted %d %d %d %d, libsa1 %s %s %s %s", e.rt.name, x, y, pr, pg, pb, pa, tostring(er), tostring(eg), tostring(eb), tostring(ea))

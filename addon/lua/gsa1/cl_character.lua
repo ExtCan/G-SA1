@@ -355,7 +355,10 @@ function GSA1.Spawn(name)
             name = "sonic"
             GSA1.cv.character:SetString(name)
         end
+        -- 1.0.0-beta1b: a saved custom skin that is no longer in the skins folder (or turned off, or refused): Sonic, with a line (feat/cl_skinsfile.lua)
+        if GSA1.SkinsFile and GSA1.SkinsFile.SavedGone and GSA1.SkinsFile.SavedGone(name) then GSA1.Chat("%s is not a skin you can wear now: Sonic", tostring(name)) name = "sonic" end
     end
+    local unw = GSA1.SkinsFile and GSA1.SkinsFile.Unwearable and GSA1.SkinsFile.Unwearable(name) if unw then GSA1.Chat("%s cannot be worn now (%s): Sonic", tostring(name), unw) name = "sonic" end   -- 1.0.0-beta1b
     local kind, def = GSA1.KindByName(name)
     if not kind then
         GSA1.Chat("unknown character '%s' (%s)", tostring(name), GSA1.CharacterNamesText())

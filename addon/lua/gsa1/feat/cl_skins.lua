@@ -27,8 +27,9 @@ K.OPTIONS = {
     { key = "trail", label = "%s: Light Speed trails in the skin's colour", help = "%s: the Light Speed Dash's sparkles and streaks in the skin's colour (off: the game's blue). At once",
       page = "The charge's sparkles and streaks (also with the Crystal Ring) in the skin's own colour. Off: the game's blue. At once." },
     -- 1.0.0-beta1a: only the entries whose option_keys name them (Mecha Sonic)
-    { key = "plant", label = "%s: keep his feet on the floor", help = "%s: keep his feet on the floor while he stands, walks and runs (off: drawn where Sonic's own body would put him, so his shorter legs sink into the floor or stand off it). At once",
-      page = "On: his lowest point stays on the floor in every frame while he stands, walks and runs, on slopes too; it only dips where Sonic's own toes dip. Off: drawn where Sonic's own body would put him: his shorter legs then sink up to about 6 units into the floor, or stand up to about 2 units above it. At once." },
+    -- (1.0.0-beta1b2, sadc docs/research/gsa1_100_jitter.md 4.9 with the owner's answer 45: on the floor at each step, smooth between steps; no new option)
+    { key = "plant", label = "%s: keep his feet on the floor", help = "%s: keep his feet on the floor while he stands, walks and runs: on the floor at each step, smooth between steps (off: drawn where Sonic's own body would put him, so his shorter legs sink into the floor or stand off it). At once",
+      page = "On: his feet are on the floor at each step and move smoothly between steps while he stands, walks and runs, on slopes too; between two steps they may dip or lift a little, as plain Sonic's own feet do. Off: drawn where Sonic's own body would put him: his shorter legs then sink up to about 6 units into the floor, or stand up to about 2 units above it. At once." },
     { key = "jog_pace", slider = { 0.5, 2.5, 2 }, label = "%s: jog pace when running fast",
       help = "%s: jog pace when running fast, times Sonic's own fastest jog (1: never faster than Sonic's jog gets; 2.5: no limit, as in beta 1). At once",
       page = "1 (the default): never faster than Sonic's own jog at its fastest (4 jog cycles a second). Lower is slower. At 2.5 there is no limit: the jog speeds up with him, as in beta 1. At once." },
@@ -101,6 +102,7 @@ end
 -- the value of the render step's option for a skin: SA1_SKIN_ANIM_FLY, _WALK, _GLOW, and 1.0.0's _TRAIL (only when the module has it). An entry with anim_always (Mecha Sonic, the owner's
 -- answer 17): FLY always (in libsa1 the bit that turns an entry's rows on, sa1_skin.c sa1k_step), never WALK; GLOW and TRAIL by its own ConVars
 function K.AnimValue(skin)
+    if skin and skin.anim_value then return skin.anim_value(skin) end   -- 1.0.0-beta1b: a custom skin's own sum (feat/cl_skinsfile.lua; gsa1_100_skins.md 3.9.7 [RS.2])
     local c, sup = K.CvOf(skin), gsa1 and gsa1.SUPER or {}
     local v = 0
     if skin and skin.anim_always then
@@ -136,8 +138,11 @@ function K.CheckText(skin, took, err)
     if not (K.HasOption(skin, "plant") or K.HasOption(skin, "jog_pace")) then return nil end
     local c, x = K.CvOf(skin), K.Pace(skin)
     local pace = x >= K.PACE_FREE - 0.005 and "no limit (as in beta 1)" or string.format("%.2f x Sonic's own fastest jog (%.1f jog cycles a second)", x, x * K.PACE_TOP_CPS)
+    -- (1.0.0-beta1b2, sadc docs/research/gsa1_100_jitter.md 9) "on (smooth)" with a module whose libsa1 smooths the plant (it names SKIN_ANIM_PLANT_FLOOR): on the floor at
+    -- each step, smooth between steps
+    local smooth = gsa1 and gsa1.SUPER and gsa1.SUPER.SKIN_ANIM_PLANT_FLOOR ~= nil
     return string.format("self-check: %s: keep his feet on the floor %s; jog pace when running fast %s; render option %d %s libsa1 %s", tostring(skin.title or skin.id),
-        on(c, "plant", true) and "on" or "off", pace, K.AnimValue(skin), took and "taken by" or ("refused (" .. tostring(err) .. ") by"), tostring(gsa1 and gsa1.LIBSA1_VERSION or "?"))
+        on(c, "plant", true) and (smooth and "on (smooth)" or "on") or "off", pace, K.AnimValue(skin), took and "taken by" or ("refused (" .. tostring(err) .. ") by"), tostring(gsa1 and gsa1.LIBSA1_VERSION or "?"))
 end
 
 -- the options of the render step, at once and before a new character's first tick
@@ -165,10 +170,11 @@ hook.Add("GSA1CharacterCreated", "gsa1_skins", function(C, how)
     K.ApplyVoice(C)
     local c = K.CvOf(C.skin)
     local jog = C.skin.anim_always
+    if C.skin.describe then log("%s %s: over Sonic's world; %s", GSA1.SkinsFile and GSA1.SkinsFile.LogName(C.skin) or "?", how or "created", C.skin.describe(C.skin)) else   -- 1.0.0-beta1b (keys 6.6)
     log("%s %s: over Sonic's world; running %s, walking %s, %s, %s, %s", C.title or "?", how or "created",
         jog and "jogs (Sonic's jog where Sonic runs with his arms behind him)" or (on(c, "fly", true) and "flies" or "as Sonic"),
         (not jog and on(c, "fly", true) and on(c, "walk_fly", false)) and "flies" or "as Sonic", K.Voiceless(C.skin) and "voiceless" or "with Sonic's voice",
-        on(c, "glow", true) and "glows when charged" or "no glow", on(c, "trail", true) and "trails in its colour" or "the game's blue trails")
+        on(c, "glow", true) and "glows when charged" or "no glow", on(c, "trail", true) and "trails in its colour" or "the game's blue trails") end
     -- 1.0.0-beta1a: once a spawn, what the render step took for his feet and his jog
     local check = K.CheckText(C.skin, C.skinAnimOk, C.skinAnimErr)
     if check then log("%s", check) end

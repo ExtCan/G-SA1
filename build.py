@@ -147,8 +147,25 @@ def zig(*args):
     return [sys.executable, "-m", "ziglang"] + list(args)
 
 
+# zig 0.16 on Windows, rarely (6 times 2026-10-26..11-09, any target, compiler_rt / libzigc / libcxx / libubsan / mingw
+# sub-compilations): "failed to check cache: '<a file in zig's lib folder>' file_open Unexpected". NtCreateFile of a
+# file in zig's lib folder transiently returns STATUS_INVALID_PARAMETER (0xC000000D, caught with a debugger
+# 2026-11-09), which zig's std treats as a bug -> error.Unexpected; the file is fine and the same command passes when run
+# again. A C/C++ object build that hits it while registering its headers says "<source>:1:1: note: Unexpected" or
+# "... CacheCheckFailed" instead. One retry, these messages only (sadc/docs/research/zig_cache_flake.md).
+ZIG_CACHE_FLAKE = re.compile(r"failed to check cache: '[^'\n]*' file_open Unexpected"
+                             r"|:1:1: (?:note|error): (?:unable to build C object: )?"
+                             r"(?:Unexpected|CacheCheckFailed)[ \t]*$", re.M)
+
+
 def run(cmd, cwd=ROOT):
     p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    flake = ZIG_CACHE_FLAKE.search(p.stdout or "") if p.returncode != 0 else None
+    if flake:
+        what = cmd[cmd.index("-o") + 1] if "-o" in cmd else cmd[-1]
+        print("note: zig cache-check flake (%s); running the command for %s once more" % (
+            flake.group(0), os.path.basename(what)), flush=True)
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     return p.returncode, p.stdout
 
 

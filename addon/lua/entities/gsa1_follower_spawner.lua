@@ -23,7 +23,7 @@ local NAMES = {}
 for _, k in ipairs(KINDS) do NAMES[k[1]] = k[2] end
 local SKINS = {}
 for _, c in ipairs(GSA1 and GSA1.CHARACTERS or {}) do
-    if c.form == "skin" and not c.secret and NAMES[c.kind] then
+    if c.form == "skin" and not c.secret and not c.custom and NAMES[c.kind] then   -- (1.0.0-beta1b: a custom skin is this client's only: the server never knows it)
         local icon = "entities/gsa1_follower_" .. c.name .. ".png"
         if file and file.Exists and not file.Exists("materials/" .. icon, "GAME") then icon = "entities/gsa1_follower_" .. NAMES[c.kind] .. ".png" end
         SKINS[#SKINS + 1] = { c.kind, c.name, c.title, c.name, icon }

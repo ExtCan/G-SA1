@@ -390,6 +390,45 @@ void super_open(ILuaBase *L, int t)
     raw_num(L, c, "WRAP_SKIN_TRAIL", gsa1::WRAP_SKIN_TRAIL);        // a batch drawn with the trail's variant: + the skin's slot << WRAP_SKIN_SLOT_SHIFT
     raw_num(L, c, "WRAP_SKIN_SLOT_SHIFT", gsa1::WRAP_SKIN_SLOT_SHIFT);
 #endif
+#if defined(SA1_SKIN_ANIM_NO_PLANT)
+    raw_num(L, c, "SKIN_ANIM_NO_PLANT", SA1_SKIN_ANIM_NO_PLANT);     // 1.0.0-beta1a's D9 off (the Lua side used 16 without it)
+#endif
+    // 1.0.0-beta1b (sadc docs/research/gsa1_100_skins.md 3.3's option-9 table, 3.10): a file skin's render options, each only when libsa1 names it (a row
+    // whose constant is absent is greyed and sends nothing: no number is guessed). SUPER_OWN, QUILLS, AURA_SHELLS and the UPG field are beta 1c's (libsa1
+    // reads none of them in beta 1b). In beta 1b bits 20 and up were above gsa1.SetCharOption's value range (bind_interact.cpp: -1000000 .. 1000000; MEASURED
+    // by r1b-verify-module: 0x100004, 0x200004 and 0x400004 answered nil, so a value with one of these bits was refused WHOLE). Since 1.0.0-beta1b2 (lane
+    // jit-gsa1) SetCharOption takes -1000000 .. 4294967295 as SetGameOption does (one past 2^31 - 1 goes to libsa1 as its 32 bits), so every bit of the
+    // render option reaches libsa1: NO_RIMS (bit 24) and PLANT_FLOOR (bit 25) below are sent by the addon
+#if defined(SA1_SKIN_ANIM_GLOW_GAME)
+    raw_num(L, c, "SKIN_ANIM_GLOW_GAME", SA1_SKIN_ANIM_GLOW_GAME);
+#endif
+#if defined(SA1_SKIN_ANIM_NO_STITCH)
+    raw_num(L, c, "SKIN_ANIM_NO_STITCH", SA1_SKIN_ANIM_NO_STITCH);
+#endif
+#if defined(SA1_SKIN_ANIM_STITCH_HALF)
+    raw_num(L, c, "SKIN_ANIM_STITCH_HALF", SA1_SKIN_ANIM_STITCH_HALF);
+#endif
+    // 1.0.0-beta1b2 (sadc docs/research/gsa1_100_jitter.md 4.8, 4.9; libsa1.h SA1_API_SKIN_SMOOTH): the limbs' edges off (gsa1_skins_rims 0) and a file
+    // skin's feet always on the floor (gsa1_skins_plant 2), each only when libsa1 names it
+#if defined(SA1_SKIN_ANIM_NO_RIMS)
+    raw_num(L, c, "SKIN_ANIM_NO_RIMS", SA1_SKIN_ANIM_NO_RIMS);
+#endif
+#if defined(SA1_SKIN_ANIM_PLANT_FLOOR)
+    raw_num(L, c, "SKIN_ANIM_PLANT_FLOOR", SA1_SKIN_ANIM_PLANT_FLOOR);
+#endif
+#if defined(SA1_SKIN_ANIM_SUPER_OWN)
+    raw_num(L, c, "SKIN_ANIM_SUPER_OWN", SA1_SKIN_ANIM_SUPER_OWN);
+#endif
+#if defined(SA1_SKIN_ANIM_QUILLS)
+    raw_num(L, c, "SKIN_ANIM_QUILLS", SA1_SKIN_ANIM_QUILLS);
+#endif
+#if defined(SA1_SKIN_ANIM_AURA_SHELLS)
+    raw_num(L, c, "SKIN_ANIM_AURA_SHELLS", SA1_SKIN_ANIM_AURA_SHELLS);
+#endif
+#if defined(SA1_SKIN_ANIM_UPG_SHIFT) && defined(SA1_SKIN_ANIM_UPG_MASK)
+    raw_num(L, c, "SKIN_ANIM_UPG_SHIFT", SA1_SKIN_ANIM_UPG_SHIFT);
+    raw_num(L, c, "SKIN_ANIM_UPG_MASK", SA1_SKIN_ANIM_UPG_MASK);
+#endif
 #endif
 #endif
     raw_num(L, c, "EQUIPMENT", 0x8000);

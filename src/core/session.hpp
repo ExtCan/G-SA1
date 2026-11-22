@@ -88,6 +88,13 @@ enum : uint32_t {
     // with the slot in bits 9..12 (WRAP_SKIN_SLOT_SHIFT); its own render target and material, never merged with the game-coloured ones
     WRAP_SKIN_TRAIL = 0x100u,
     WRAP_SKIN_SLOT_SHIFT = 9u,
+    // 1.0.0-beta1b mirror fix (sadc/build/research/mirror; the owner: Mecha Sonic's chest "looks like it should be mirrored instead of repeated"):
+    // SA1_MAT_FLIP_U / _V is the PowerVR's mirrored repeat (period 2, the second copy reversed). An axis with FLIP and no CLAMP gets WRAP_FLIP_*:
+    // the Lua side paints a render target twice the texture's size along that axis (the texture, then its mirror image), sampled with plain
+    // repeat, and prepare_view halves the batch's UVs on that axis (D(u / 2) with repeat = T(u) with mirrored repeat, per texel tap). CLAMP
+    // wins over FLIP on one axis (flycast's rule). Bits kept apart from the clamp bits, inside the low byte the lit-alpha state packs
+    WRAP_FLIP_U = 0x20u,
+    WRAP_FLIP_V = 0x40u,
 };
 
 // 1.0.0-beta1a (b1a-tex; the owner: "Metal Sonic and Mecha Sonic are PURE WHITE"): the archive numbers a texture call may name are libsa1's, not the module's. A kind's own
@@ -414,6 +421,9 @@ struct Character {
     std::unordered_map<uint64_t, std::vector<uint8_t>> lit_alphas;
     uint64_t lit_alpha_varied = 0, lit_alpha_rounded = 0;
     bool lit_alpha_logged = false;
+    // 1.0.0-beta1b mirror fix: a material with both CLAMP and FLIP on one axis is drawn clamped (draw_wrap); the first time such a draw's UVs leave
+    // 0..1 on that axis (where clamp and mirror differ) one line goes into the session log, and the UV scan stops
+    bool mirror_clamp_logged = false;
     // 0.9.4 (review R.1): libsa1 draws above kMaxBatchTriangles that build_batches split into pieces (each a draw of
     // r_draws then), in the last render and in all
     uint32_t split_draws = 0;

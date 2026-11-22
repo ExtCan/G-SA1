@@ -124,7 +124,23 @@ end
 function S.StepSkin(st, dir)
     local i, n = S.SkinOf(st, st.slot)
     if n < 2 then return false end
-    return S.SetSkin(st, st.slot, (i - 1 + dir) % n + 1)
+    -- 1.0.0-beta1b (gsa1_100_skins.md 3.9.3): a refused skin is stepped past in the same press, at most n - 1 tries; a custom skin libsa1 refused leaves the list at once (K.ForCharacter),
+    -- so the same step then names the next one
+    local cur, k = S.SlotNames(st.slot)[i], 1
+    for _ = 1, n - 1 do
+        local names = S.SlotNames(st.slot)
+        local m = #names
+        if m < 2 then return false end
+        local at = 1
+        for j, nm in ipairs(names) do if nm == cur then at = j end end
+        local target = (at - 1 + dir * k) % m + 1
+        local want = names[target]
+        if S.SetSkin(st, st.slot, target) then return true end
+        local still = false
+        for _, nm in ipairs(S.SlotNames(st.slot)) do if nm == want then still = true end end
+        if still then k = k + 1 end
+    end
+    return false
 end
 
 -- the game's screen opened: the slot it opens on keeps the skin you are (start_r); the characters in the circle wear the upgrade models you chose (select 4.3.3)

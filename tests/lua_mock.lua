@@ -291,6 +291,182 @@ file = {
     end,
 }
 
+-- 1.0.0-beta1b (r1b-gsa1, gsa1_100_skins.md 6 G1-G6): a DATA tree, OFF unless a test turns it on (every older test sees the file functions above unchanged):
+--   M.data = { [path] = bytes | { data = bytes, time = n } }  an in-memory tree (folders are the paths' prefixes; M.dataDirs[path] = true for an empty one), names kept as given
+--   M.dataRoot = "<a real folder>"                           the DATA path on the disk (tests/lua_host.c host_list / host_stat / host_read): NTFS's own names and case (G6)
+-- Windows-like: every lookup ignores case. Garry's Mod's own rules: file.Write and file.CreateDir lower-case the path, and file.Write refuses an ending outside the wiki's list (.txt, .dat,
+-- .json, .xml, .csv, .dem, .vcd, .gma, .mdl, .phy, .vvd, .vtx, .ani, .vtf, .vmt, .png, .jpg, .jpeg, .mp3, .wav, .ogg). M.dataReads = { path, ... } (each Open, Read and Size of a DATA path),
+-- M.dataWrites = { { op, path, refused } } (every write, delete, rename and folder made on DATA, refused or not), M.dataOpens = { path, ... } (file.Open on DATA)
+do
+    local base = {}
+    for k, v in pairs(file) do base[k] = v end
+    local WRITE_OK = { txt = true, dat = true, json = true, xml = true, csv = true, dem = true, vcd = true, gma = true, mdl = true, phy = true, vvd = true, vtx = true, ani = true,
+                       vtf = true, vmt = true, png = true, jpg = true, jpeg = true, mp3 = true, wav = true, ogg = true }
+    local function on(where) return where == "DATA" and (M.data ~= nil or M.dataRoot ~= nil) end
+    local function norm(p) return string.lower((string.gsub(tostring(p or ""), "\\", "/"))) end
+    local function rec(list, v) M[list] = M[list] or {} table.insert(M[list], v) end
+    -- the in-memory tree: the entry of a path (any case), its bytes, its time
+    local function mem_entry(p)
+        local want = norm(p)
+        for k, v in pairs(M.data) do
+            if norm(k) == want then return k, v end
+        end
+        return nil
+    end
+    local function mem_bytes(v) if type(v) == "table" then return v.data or "" end return v end
+    local function mem_isdir(p)
+        local want = norm(p) .. "/"
+        for k in pairs(M.data) do if string.sub(norm(k), 1, #want) == want then return true end end
+        for k in pairs(M.dataDirs or {}) do if norm(k) == norm(p) then return true end end
+        return false
+    end
+    local function disk(p) return M.dataRoot .. "/" .. p end
+    local function lpat(filepat) return "^" .. string.gsub(string.gsub(string.lower(filepat), "%.", "%%."), "%*", ".*") .. "$" end
+    function file.Find(pattern, path)
+        if not on(path) then return base.Find(pattern, path) end
+        rec("dataReads", "find " .. pattern)
+        local dir, filepat = string.match(pattern, "^(.*)/([^/]*)$")
+        if not dir then dir, filepat = "", pattern end
+        if M.dataRoot then
+            local files = host_list(disk(dir), filepat) or {}
+            local dirs = host_list(disk(dir), filepat, 1) or {}
+            return files, dirs
+        end
+        local want, pat = norm(dir) .. "/", lpat(filepat)
+        local files, dirs, seen = {}, {}, {}
+        local function add(k)
+            local nk = norm(k)
+            if string.sub(nk, 1, #want) ~= want then return end
+            local rest = string.sub(k, #want + 1)
+            local first, more = string.match(rest, "^([^/]+)(/?)")
+            if not first or seen[string.lower(first)] then return end
+            if not string.match(string.lower(first), pat) then return end
+            seen[string.lower(first)] = true
+            if more == "/" then dirs[#dirs + 1] = first else files[#files + 1] = first end
+        end
+        for k in pairs(M.data) do add(k) end
+        for k in pairs(M.dataDirs or {}) do add(k .. "/") end
+        table.sort(files)
+        table.sort(dirs)
+        return files, dirs
+    end
+    function file.Size(p, where)
+        if not on(where) then return base.Size(p, where) end
+        rec("dataReads", "size " .. p)
+        if M.dataRoot then
+            local size, _, isdir = host_stat(disk(p))
+            if not size or isdir == 1 then return -1 end
+            return size
+        end
+        local k, v = mem_entry(p)
+        if not k then return -1 end
+        return #mem_bytes(v)
+    end
+    function file.Time(p, where)
+        if not on(where) then return 0 end
+        if M.dataRoot then
+            local _, t = host_stat(disk(p))
+            return t or 0
+        end
+        local k, v = mem_entry(p)
+        return k and type(v) == "table" and v.time or (k and 1700000000 or 0)
+    end
+    function file.Exists(p, where)
+        if not on(where) then return base.Exists(p, where) end
+        if M.dataRoot then return host_stat(disk(p)) ~= nil end
+        return mem_entry(p) ~= nil or mem_isdir(p)
+    end
+    function file.IsDir(p, where)
+        if not on(where) then return false end
+        if M.dataRoot then
+            local _, _, isdir = host_stat(disk(p))
+            return isdir == 1
+        end
+        return mem_isdir(p)
+    end
+    function file.Read(p, where)
+        if not on(where) then return base.Read(p, where) end
+        rec("dataReads", "read " .. p)
+        if M.dataRoot then return host_read(disk(p)) end
+        local k, v = mem_entry(p)
+        return k and mem_bytes(v) or nil
+    end
+    function file.Open(p, mode, where)
+        if not on(where) then return base.Open(p, mode, where) end
+        rec("dataOpens", p)
+        rec("dataReads", "open " .. p)
+        if M.dataOpenHook then M.dataOpenHook(p, mode) end
+        if mode ~= "rb" and mode ~= "r" then
+            rec("dataWrites", { "open " .. tostring(mode), p, false })
+            return nil
+        end
+        local data
+        if M.dataRoot then
+            local _, _, isdir = host_stat(disk(p))
+            if isdir == 1 then return nil end
+            data = host_read(disk(p))
+        else
+            local k, v = mem_entry(p)
+            data = k and mem_bytes(v) or nil
+        end
+        if not data then return nil end
+        local f = { pos = 0 }
+        function f:Read(n)
+            n = math.max(0, math.min(n or 0, #data - self.pos))
+            if M.dataReadHook then n = M.dataReadHook(p, n) or n end
+            if n == 0 then return nil end
+            local out = string.sub(data, self.pos + 1, self.pos + n)
+            self.pos = self.pos + n
+            return out
+        end
+        function f:Size() return #data end
+        function f:Tell() return self.pos end
+        function f:Seek(q) self.pos = math.max(0, math.min(q, #data)) end
+        function f:EndOfFile() return self.pos >= #data end
+        function f:Close() self.closed = true end
+        return f
+    end
+    local function write_rule(p)
+        local ext = string.match(string.lower(p), "%.([%w]+)$")
+        return ext ~= nil and WRITE_OK[ext] == true
+    end
+    function file.Write(p, s, where)
+        if not (M.data ~= nil or M.dataRoot ~= nil) then return base.Write(p, s, where) end
+        local lp = norm(p)
+        local ok = write_rule(lp)
+        rec("dataWrites", { "write", lp, not ok })
+        if ok and M.data then M.data[lp] = s end
+    end
+    function file.Append(p, s, where)
+        if not (M.data ~= nil or M.dataRoot ~= nil) then return base.Append(p, s, where) end
+        local lp = norm(p)
+        local ok = write_rule(lp)
+        rec("dataWrites", { "append", lp, not ok })
+        if ok and M.data then M.data[lp] = (M.data[lp] or "") .. s end
+    end
+    function file.Delete(p, where)
+        if not (M.data ~= nil or M.dataRoot ~= nil) then return base.Delete(p, where) end
+        rec("dataWrites", { "delete", norm(p), false })
+        if M.data then
+            local k = mem_entry(p)
+            if k then M.data[k] = nil end
+        end
+    end
+    function file.Rename(a, b, where)
+        if not (M.data ~= nil or M.dataRoot ~= nil) then return base.Rename(a, b, where) end
+        rec("dataWrites", { "rename", norm(a) .. " -> " .. norm(b), false })
+        return false
+    end
+    function file.CreateDir(p, where)
+        if not (M.data ~= nil or M.dataRoot ~= nil) then return base.CreateDir(p, where) end
+        rec("dataWrites", { "mkdir", norm(p), false })
+        if M.data then
+            M.dataDirs = M.dataDirs or {}
+            M.dataDirs[norm(p)] = true
+        end
+    end
+end
+
 -- drawing
 render = {}
 for _, n in ipairs({ "OverrideBlend", "OverrideAlphaWriteEnable", "PushRenderTarget", "PopRenderTarget", "Clear",

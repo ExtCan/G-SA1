@@ -8,38 +8,189 @@ gives the local player a character: input (keyboard and mouse, or an Xbox-style 
 rate), the game's sounds, a chase camera and a settings page in the spawn menu. Everything the game needs is read at run time from **your own disc image**: the module and the addon
 contain no SEGA data, and nothing ripped is ever written to disk.
 
-Status (0.6.0, 2026-10-21): the round after the owner's test of 0.5.0 ("lightspeed dash particles are still huge and
-there's a lag spike when charging up" - the whole game froze briefly; "the horizontal speed position flickering thing
-from earlier happens with vertical movement too"; the sound works). See "What 0.6.0 changes": the Light Speed sparkles
-at the game's size and the charged glow translucent (libsa1 round 4c); the up-and-down flicker gone (G-SA1 no longer
-moves a frame that libsa1 already moved, and the camera follows the step the game drew); every material a character
-can use prepared while it appears (the most likely cause of the freeze, which cannot be measured outside the game);
-and a **session log** in `garrysmod/data/gsa1/log.txt`, so a test needs no console copying. Built and tested offline;
-not run inside Garry's Mod yet (0.5.0 is installed). 0.5.1 (2026-10-21, not released on its own): **nothing slow runs
-on the game's thread any more** (see "What 0.5.1 changes"): the disc,
-the sound banks and libsa1's synthesis of the map's collision load on worker threads, a character is created in about
-3 ms (no call of the addon's frames took more than 8 ms offline: first spawn, respawn, character switch, map reload),
-and the thin-wall threshold is on the Collision page. 0.5.0 (2026-10-21): the fourth round, after the owner's in-game test of 0.3.0 ("1. The ball animations
-are weird, they flatten and widen randomly 2. Going up a ramp too fast makes you fall through it 3. The game is randomly
-freezing up"; "I think the collision should be generated in the same way G64 is"); see "What 0.5.0 changes": the map's
-collision now comes from G64's sources (world brushes, displacements, **static props**, **brush entities and physics
-props as moving objects**) read through Garry's Mod's own file system in small pieces, **built on a worker thread** and
-kept in a per-map cache,
-always cleaned for SA1's collision (one-way thin platforms, double-sided thin walls, hidden faces, buried terrain);
-the ball keeps its shape (libsa1 interpolates each drawn part as a transform); sound files load on libsa1's own thread;
-a hitch logger names any slow frame. Single player.
+Status (1.0.0 beta 1b, 2026-11-09): a test build of 1.0.0, before beta 2, with custom skins (skin.ini folders and Sonic Adventure DX Mod Loader mods) and Mecha Sonic's mirrored chest. Built and tested outside the game: every release's gate runs over a hundred test programs, many of them with the module's real functions inside Garry's Mod's own Lua engine and your disc; what only your game can show is at the top of each release's checklist. The sections below go from the newest release to the oldest (0.5.0's, 0.5.1's and 0.6.0's, the first ones you tested, are near the end). Single player.
 
 | Part | State |
 |---|---|
-| Module: Lua API (53 functions, plus the features' own through the feature seam: none registered yet), disc from a module-owned config file (loaded on a worker thread), map collision (background job, cache, libsa1's preparation on the worker), moving collision objects, characters (with upgrades), state, render batches, textures, events, sound (banks opened on a worker), controller | done; offline tests pass (core 113 checks, binding 80 checks through a mock Lua stack and a mock `mesh` library (with the game's thread timed on gm_construct and gm_freespace_13; the feature seam with two dummy features), collision 23 checks, map 50 checks, pad 44 checks, the seam's feature tests 4 + 5; in Garry's Mod's own LuaJIT: log 45, warm 11, frame 9, seam 14) |
+| Module: Lua API (its own functions, plus every feature's own through the feature seam), disc from a module-owned config file (loaded on a worker thread), map collision (background job, cache, libsa1's preparation on the worker), moving collision objects, characters (with upgrades), state, render batches, textures, events, sound (banks opened on a worker), controller; since 1.0.0 beta 1b the custom skins' models and pictures (read by libsa1) | done; tested outside the game at every release (in 0.5.0: core 113 checks, binding 80 checks through a mock Lua stack and a mock `mesh` library (with the game's thread timed on gm_construct and gm_freespace_13; the feature seam with two dummy features), collision 23 checks, map 50 checks, pad 44 checks, the seam's feature tests 4 + 5; in Garry's Mod's own LuaJIT: log 45, warm 11, frame 9, seam 14) |
 | Map collision: world brushes, displacements, static props (their `.phy` physics models), brush entity models; hidden faces, one-way thin platforms, double-sided thin walls, buried terrain, stairs as ramps, water, kill plane; background job in the module, workshop maps read through GMod's file system (only the lumps needed), cache in `garrysmod/data/gsa1/cache` | done offline (`map_test`, `tests/diag_maps.cpp` on 13 real maps); works in the game (the owner's test of 0.5.0: the ramps and the garage roof, no freezes on the maps; the Collision page not checked yet) |
 | Moving collision: brush entities (doors, lifts, trains, func_brush, breakables), physics props and vehicles near the character as libsa1 moving objects, placed by a matrix every frame, parked (not freed) when off or far | done offline (`map_test`: lift, wall, 300 crates, a gm_construct func_brush); works in the game (the owner's test of 0.5.0: standing on props and moving parts) |
-| Controller: XInput read by the module (left stick, right-stick camera, buttons, triggers, rumble from the game's events), Options page | done offline (`pad_test` with a fake XInput, `binding_test`; the real XInput loads and reads on this machine); in game untested |
-| Rendering: libsa1's render API (every draw of the game with its material state, effects of every texture archive, sprites, lines), every drawn part interpolated as a transform (libsa1 0.5 round) | done offline (batches, winding, effects of every character, interpolation, the frame loop at 60 / 144 / 240 fps, texel-exact texture transfer); runs in the game (0.5.0: the ball keeps its shape); 0.6.0: drawn exactly as libsa1 renders it, the camera on the drawn step's root |
+| Controller: XInput read by the module (left stick, right-stick camera, buttons, triggers, rumble from the game's events), Options page | done offline (`pad_test` with a fake XInput, `binding_test`; the real XInput loads and reads on this machine); used in your game since the 0.9 releases |
+| Rendering: libsa1's render API (every draw of the game with its material state, effects of every texture archive, sprites, lines), every drawn part interpolated as a transform (libsa1 0.5 round) | done offline (batches, winding, effects of every character, interpolation, the frame loop at 60 / 144 / 240 fps, texel-exact texture transfer); runs in the game (0.5.0: the ball keeps its shape); 0.6.0: drawn exactly as libsa1 renders it, the camera on the drawn step's root; 1.0.0 beta 1b: the Dreamcast's mirrored textures (Mecha Sonic) |
 | Sound: libsa1's audio layer (sound banks, voices, jingles from the disc, its mixer; files read and decoded on its own loader thread), output through Garry's Mod's own BASS | done; works in the game (the owner's test of 0.5.0: "the sound works great too!") |
 | Addon: spawn commands, settings in the spawn menu's Options tab (now with a Collision page), input, 60 Hz accumulator, render-target textures, chase camera, respawn on death, server-side player follow, the map loader, moving objects, the hitch logger, the session log, the material pre-warm (every census state's exact material), the feature files, pages and settings (G0) | written, syntax-checked offline (`tools/lua_check.py`) and run in Garry's Mod's own LuaJIT against a mock of the game (`log_test`, `warm_test`, `frame_test`, `seam_test`); 0.5.0 runs in game |
 | Multiplayer (owner-authoritative + puppets) | design hook only (`sh_net.lua`, `gsa1.CreatePuppet` / `gsa1.Pose` in the module) |
 
+## What 1.0.0 beta 1b2 changes: custom skins and Mecha Sonic move smoothly, and the welds hold
+
+From your test of beta 1b (2026-11-10): "Mecha Sonic and the customs are a jittery and stilted" and "the welds do not work at all", and your answers 44 to 48. What only your game can show is at the top of the checklist.
+
+### What is new
+
+* **No more shaking.** Beta 1a's "keep the feet on the ground" did two things. On every frame Garry's Mod drew between two of the game's steps, it pushed the whole figure up or down. At each step, it pinned the lowest foot to the floor. That shook the body and took Sonic's own bob out of the run. The push is gone. The feet are now set once per game step and blended smoothly between steps, the way Sonic himself is drawn. You saw no shaking with the option off (answer 47), and the measurements outside the game agree that this was the cause.
+* **"Custom skins: feet" is now a choice of three** (Q menu > Options > G-SA1 > Mods; answer 44):
+  * **Feet like Sonic's own**, the default. The skin's feet stand where Sonic's own feet are, and its body bobs with his in a run. It is never snapped to the floor. Only the skin's own size is corrected, smoothly from one step to the next.
+  * **Always on the floor.** The lowest foot is on the floor at each game step and moves smoothly in between: flatter, like beta 1b but without its shaking.
+  * **Off.** The skin is drawn where Sonic's body puts it.
+* **Mecha Sonic** (answer 45): his feet are on the floor at each game step and move smoothly between steps. Between two steps they may dip or lift a little, as plain Sonic's own feet do. He has no new option; his spawn line now says `keep his feet on the floor on (smooth)`.
+* **After a jump.** A skin without a spin ball of its own shows Sonic's own ball in the air. When it lands standing, its feet are now on Sonic's at once. Before, it came out of the ball about 2 Garry's Mod units under Sonic's feet and rose for a fifth of a second after every landing (measured on your two skins without a ball). Skins with their own ball are unchanged.
+* **"Always on the floor" after a stop or a step down.** After a landing (also stepping off a small ledge) the lowest foot is back on the floor within a few game steps. Before, it could stand up to about 4 Garry's Mod units above the floor for a few steps after a stop (measured on your skins: 0.56 to 0.97 units, now at most 0.31).
+* **The welds** (answers 46 and 48): the stitch now joins the joints the game itself welds on Sonic: elbows, wrists, knees, toes and fingers. It uses three things:
+  * the game's own weld list, read from your disc, wherever a skin is built on Sonic's numbering;
+  * the points that lie very close together, not only the ones exactly on top of each other;
+  * a limb's open edge held to the next piece at those joints, with the new box "Hold the limbs' edges together where the game welds Sonic's" (on).
+  The limbs that sit inside the body piece (shoulders, hips, neck, wrist to hand, ankles) are never held: the game does not weld them on Sonic either.
+* **The log says, joint by joint, what is joined.** It says what is met, held and left for each skin at load. The Mods page shows the same counts in each skin's block.
+* **Skins load without stopping the game** (your log of 2026-11-21, nine skin folders). In beta 1b, G-SA1 read and checked a whole skin in one frame. In that log those frames took a quarter of a second to over a second, but they fell in the map's own loading, so not all of that was G-SA1's; in play, the same files took 5 to 60 ms to load. Now it reads a little of the skins folder each frame (at most about 4 ms of work), asks Garry's Mod to read each skin's model files in the background where it can, and the module checks each skin's models on a thread of its own, where it also makes the Mod Loader mods' SHA-256 for their mod.manifest check. Looking in the skins folder while the skins load (Character Select, the Mods page, a setting) costs one look, as in beta 1b, and the load goes on. The skins are the same as before; the log's new line `skins  custom skins loaded (at load): ...` says how long the load took and the most G-SA1 worked in one frame. One case still reads a skin in one frame: a skin you put on before its check has run (a saved character at the very start of a map). The very long frames in that log (29 to 35 seconds) happened before G-SA1's skin work in those frames ran, and frames that long were already in your logs before custom skins existed (30 seconds on 2026-11-06): they come from loading the map in Garry's Mod itself and your other addons, which G-SA1 cannot change. The new line now also names the longest frame during the load and how much of it was G-SA1's.
+* **Model files that were refused are read** (your log of 2026-11-21). Eleven model files of three Mod Loader skins were refused with "a corner normals array and a UV array overlap" or "a materials pointer with no materials". They are valid files: their normals are stored one per polygon, as the SA Tools write them. Now all 100 model files in your skins folder are read, 0 refused. One of your Mod Loader skins therefore wears its regular body now; beta 1b could not read that file and wore the mod's other body file instead (most likely its Super body). Once per load of that skin the log says `note: 12 models have a materials pointer but no materials; it is not read (0 of their meshsets draw, untextured)`.
+* Plain Sonic, Metal Sonic, every other character and the followers are drawn exactly as in beta 1b. The game's own logic and the 78 strict replays are unchanged.
+
+### What only the game can show
+
+* **How smooth it looks on your screen,** with your own skins, at your own frame rate. Outside the game it was measured through the module's real functions in Garry's Mod's own Lua engine, at 60, 75, 100, 120, 144 and 165 frames a second and at uneven frame times like your log's. Whether it reads as smooth to you only your game can show.
+* **Whether the gaps you saw are the ones now closed,** and whether a held edge creases on a sharply bent knee or elbow.
+* **How the feet look** on stairs, ramps and moving platforms.
+* **Whether the start of a map still stands still** with your skin folders. G-SA1's own part is measured outside the game; Garry's Mod's own loading is not.
+* **What the smooth feet cannot do** (measured outside the game; the shaking would come back to do better):
+  * A skin whose legs are not shaped like Sonic's has its lowest foot near Sonic's, not on it, in every frame of a stride: on two of your skins the difference is up to about 2.5 Garry's Mod units now and then (it is less than with "feet" off). "Feet like Sonic's own" corrects the size a step at a time; only a push on every frame could follow each stride, and that push was the shaking.
+  * When such a skin starts walking from a stand, its feet may sink or lift up to about 2 Garry's Mod units for a fifth of a second while they catch up (measured on a test body with longer legs). Catching up fast enough to stay closer made its walk shake about 1.6 times as much.
+  * In a slow walk two of your skins move up and down 11 to 13 percent more sharply than with "feet" off. The extra is less than one percent of how sharply a jog moves. A slower follower removes it, but then their feet leave Sonic's in other moves.
+
+### The owner checklist
+
+0. **Start a map with all your skin folders** (as on 2026-11-21).
+   * The game should not stand still while the skins load. If it still does, wait it out once and send the log.
+   * Open Character Select and the Mods page while they load: that should not stop the game either.
+   * The same line ends with `N files read off the game thread (file.AsyncRead)` when Garry's Mod read the files in the background, or `files read in pieces on the game thread (...)` with the reason when it could not. Only your game can show which; please send that line.
+   * The log has one line `skins  custom skins loaded (at load): N ms from the first step to the last, over F frames; ... at most X ms in one frame ...; the module checked K on its own thread ...; the longest frame meanwhile L ms (of it G-SA1's skin work W ms)`. X should be a few milliseconds. If L is long and W is small, that pause was not G-SA1's.
+1. **Mecha Sonic.** Walk, jog, run, sprint, stop and turn.
+   * He should move as smoothly as plain Sonic, with no shaking.
+   * His feet stay close to the floor. A small dip or lift between steps is normal.
+   * He must not float the way he did in beta 1.
+   * If his legs look too slow at a sprint, raise "Mecha Sonic: jog pace when running fast" (Q menu > Options > G-SA1 > Character).
+   * His spawn line in the log says `self-check: Mecha Sonic: keep his feet on the floor on (smooth); ...`.
+2. **Each custom skin** (your skin.ini skin and each Mod Loader mod).
+   * First set Q menu > Options > G-SA1 > Mods > "Custom skins: feet" to "Feet like Sonic's own". You turned the old box off on 2026-11-10 at 01:19:55, and it stays off until you choose. The log's spawn line says `feet off (where Sonic's body puts it)` until you do.
+   * Then run and sprint. The skin should bob and move like plain Sonic.
+   * Try "Always on the floor" too, and say which you like. With it, stop after a run and step off a small ledge: the feet should be back on the floor within a few steps.
+   * The Mod Loader skin that now wears its regular body (see "What is new"): look at it standing, running and on Character Select, and say if it looks wrong. The skins line for each skin should show no "refused:" files.
+   * Jump in place and land with each skin. A skin without a spin ball of its own shows Sonic's ball in the air; it should land with its feet on the floor, with no rise after the landing.
+3. **The skins' arms and head in a run.** They should turn as smoothly as Sonic's. If one joint still twitches, note the skin and the joint.
+4. **The welds.** Sprint, spin dash, jump and land with each skin.
+   * The elbows, wrists, knees, toes and fingers should stay closed.
+   * The shoulders, hips, neck and ankles stay as the skin's maker built them, as on plain Sonic.
+   * Look for creases on a sharply bent knee or elbow.
+   * Turn "Hold the limbs' edges together where the game welds Sonic's" off and on to compare, and try the stitch's "both pieces meet halfway".
+5. **Character Select.** The skins there are shown the default way (feet like Sonic's own, stitched, edges held), whatever the Options say, as in beta 1b.
+6. **The log** (`garrysmod/data/gsa1/log.txt`). Look for:
+   * each skin's load line `skins  <the skin>: stitch: body: N points met at J joins (E exact, G by the game's own welds, K near), R edge points held at H joins; open edges left near their joint: O points (the farthest W units); game welds: N joints`;
+   * libsa1's own `stitch: ... met ... held ... left ...` lines, and its "no push" lines for Mecha Sonic and the custom skins;
+   * at each spawn, `self-check: <the skin>: render option ... taken by libsa1 ... (..., feet like Sonic's own (smooth), stitched like Sonic's welds, limb edges held where the game welds Sonic's)`;
+   * on each change, `skins  custom skins' feet: like Sonic's own (gsa1_skins_plant 1): ...` and `skins  custom skins' limb edges held where the game welds Sonic's: on (gsa1_skins_rims 1): ...`.
+7. **Not in this fix:**
+   * a very detailed skin still costs frames: G-SA1 draws every triangle it has;
+   * a skin's own vertex weights (some Mod Loader skins carry them) are not read. A weighted body's limbs now follow their bones at the joints the game welds, so they bend, but each point follows one bone, not the mod's own blend;
+   * Character Select does not follow the Options.
+
+### The new and changed options
+
+| ConVar | Default | Where (Q menu > Options > G-SA1) |
+|---|---|---|
+| `gsa1_skins_plant` | 1 | Mods: "Custom skins: feet", now a choice of three: 1 feet like Sonic's own (smooth), 2 always on the floor (smooth), 0 off (where Sonic's body puts the skin). It was a box in beta 1b; your saved 0 stays 0 until you choose |
+| `gsa1_skins_rims` | 1 | Mods: "Hold the limbs' edges together where the game welds Sonic's" (new; greyed while no custom skin is stitched: the stitch off and no skin's own Stitch row on). 0: only the points that meet are joined |
+
+## What 1.0.0 beta 1b changes: custom skins (skin.ini folders and Mod Loader mods), their pictures, the Mods page, and Mecha Sonic's mirrored chest
+
+From your answers 31 to 42 ("Bring it into 1.0.0" for custom skins, and "Our system should have native support for modloader skins"), and your note on beta 1a2 that Mecha Sonic's chest looked repeated where it should be mirrored. What only your game can show is at the top of the checklist.
+
+### What is new
+
+* **Mecha Sonic's chest, eyes and hips are mirrored, as on the Dreamcast.** Nine of his pictures (in ten mirrored uses) are meant to be drawn twice across a part, the second time as their own mirror image (the Dreamcast's mirrored repeat). Beta 1a repeated them instead, so the right half of his chest copied the left. G-SA1 now paints each of these pictures beside its mirror image and draws that, so the two halves meet with no seam. Only Mecha Sonic has such pictures: Sonic, Metal Sonic, Character Select's other figures and every other character are drawn exactly as before (checked draw by draw against beta 1a2's own drawing).
+* **Custom skins for Sonic.** Every folder in `garrysmod/data/gsa1/skins/sonic/` is a skin, of one of two kinds:
+  * **a skin.ini skin**: a folder made for G-SA1, with a `skin.ini` (your format, plus three optional lines: `voice`, `glow_color` and `trail_color`), its models and its pictures;
+  * **a Mod Loader mod**: a Sonic Adventure DX Mod Loader mod dropped in exactly as you downloaded it, no skin.ini needed. G-SA1 reads its mod.ini, its list of models and its picture packs the way the Mod Loader does. Its program (the DLL) is never run, opened or read, so whatever only the program does cannot happen; the Mods page lists which of the mod's settings need it.
+  A skin joins Character Select on Sonic after Metal Sonic and Mecha Sonic (Up and Down; the counter counts every skin), can be spawned as a follower, and has a console name: its folder's name in lower case, every run of other characters made one `_` (the Mods page shows it). Its body moves with Sonic's moves, with its feet on the ground, and uses its own spin ball (and its own curled-up body, when it has one).
+* **The stitch** (your answer 32, on by default): a custom skin's pieces are joined where they meet, at the joints the game itself welds on Sonic (elbows, wrists, knees, toes and fingers). Since beta 1b2 that is more than the points its maker put exactly on top of each other (in beta 1b, too few to see): also the game's own welds where a skin is built on Sonic's numbering, the points that lie very close together, and a limb's open edge held to the next piece at those joints. The limbs that sit inside the body piece (shoulders, hips, neck, wrist to hand, ankles) are never held: the game does not weld them on Sonic either. You can also make both pieces meet halfway, or turn it off. In play it changes at once; Character Select's circle always shows the skin Sonic's own way (like Sonic's welds), and the Mods page says so.
+* **The pictures** come from the skin's own folder: PNG, JPG, DDS, PVR, PVM and PVMX (answer 34). A picture the skin does not have is drawn as a magenta and black checkerboard, one for each missing picture (answer 31); the Mods page can make it white or Sonic's own instead. A Mod Loader mod with more than one set of pictures gets the set nearest the game's own colours, and you can pick another set; your choice is kept for the next session.
+* **Names and nameplates** for custom skins, made in the game's look: from the skin.ini's `char_name`, `char_color` and `char_nameplate`; for a Mod Loader mod, its name from its mod.ini and a plate with BY and the mod's author, or the skin's own name with a switch (answer 41). Your own name picture is used when your skin.ini says so (`auto_generate_name=false`). G-SA1 never changes your skin.ini or any file in a skin folder (answer 36).
+* **The Mods page** (Q menu > Options > G-SA1 > Mods, answer 40): every skin it found, with its state, its files and their roles, and its own switches, which win over the "every custom skin" switches at the top. It looks again by itself every 2 seconds while it is open.
+* **Your log records every change of the stitch and of "feet on the ground"**, also a skin's own setting, so a test's log says which setting you were looking at.
+* **No more false "please report this line" for Metal and Mecha Sonic.** Beta 1a2 wrote "skin textures: Metal Sonic, archive 64: 9 of 9 painted, but 5 of 8 texels read back wrong ... please report this line", and the same for Mecha Sonic with 2 of 8. Measured outside the game with the module's real textures: Garry's Mod paints its render targets through its gamma curve, which reads dark colours back up to 9 levels (of 255) darker than they were painted. That curve gives exactly your log's numbers (90 85 8 read back as 90 84 2, 222 174 8 as 223 175 2) and exactly 5 of 8 and 2 of 8. So the check now allows 12 levels and says why in its line; it still reports a white or an unpainted skin. Nothing about the drawing changed.
+* The game's own logic and the 78 strict replays are unchanged.
+
+### What beta 1c brings
+
+Super Sonic on custom skins (a skin with Super Sonic's files turns Super; one without them does not transform, answer 39), the upgrade pieces on custom skins (the upgrade circle then follows the skin.ini's `upgrade_model_compatibility`, answer 37; in beta 1b it is red for every custom skin), a skin's own aura model, and the quill sway as a choice, off by default (answer 38). Beta 2 stays on hold until you give the go-ahead.
+
+### The owner checklist
+
+What your two kinds of skin will do:
+
+* **Your skin.ini skin**: it joins Character Select on Sonic after Metal Sonic, Mecha Sonic and any Mod Loader mod. It shows the name and plate your skin.ini gives it, in its colour, and a red upgrade circle. When you pick it, your body model takes Sonic's place and moves with his moves, with the joints the game welds on Sonic stitched (elbows, wrists, knees, toes, fingers). Standing, it may be a little shorter or taller than Sonic; since beta 1b2 its feet stand where Sonic's own feet are and it bobs with him in a run (the default of "Custom skins: feet"; "Always on the floor" is the other choice). It shows one magenta and black checkerboard for each picture its folder does not have yet; add pictures to its `textures` folder and they are painted. Its ball model is its spin ball. Model files G-SA1 has no place for yet (for example item-pickup pieces) are listed on the Mods page and drawn nowhere. In this build it does not turn Super, shows no upgrade pieces, and its own aura model and quill sway are not used: all of that comes in beta 1c. Your skin.ini is never changed.
+* **Your Mod Loader mod** (exactly as you downloaded it): it joins named from its mod.ini, in Sonic's colour. The plate says BY and the mod's author; a switch on the Mods page changes it to the skin's own name. The upgrade circle is red, because no custom skin wears upgrade pieces until beta 1c. It is painted with its own pictures, with no checkerboard: G-SA1 picks the Sonic picture set nearest the game's colours, and you can pick another set on the Mods page. It shows its own lives icon by the lives counter when it has one, and a curled model it ships is shown for a moment of a spin dash charge. Its program (the DLL) never runs, so anything only the program does (for example animated parts) does not happen; the settings that need it are listed greyed with the reason. It does not turn Super in this build (beta 1c). Nothing in its folder changes.
+
+1. **Mecha Sonic's chest, eyes and hips** (only your game can show this): pick Mecha Sonic (Character Select, Sonic, Up twice) and look at his chest from the front. The two halves mirror each other, as on the Dreamcast, with no seam or jump down the middle. The same on his eyes and his hips. Spawn him as a follower and look at him on Character Select's circle: the same.
+2. **Sonic and the others unchanged:** Sonic, Metal Sonic, Tails, Knuckles and the rest look exactly as in beta 1a2.
+3. **The mirror self-check line:** once a session, after Mecha Sonic is first drawn, your log has `texture  mirror check: render target gsa1_BGRA8888_0_<archive>_... (..., mirrored along U, ...): 8 of 8 texels read back equal in their mirror image (within 2 of 255; the colours themselves: the skin textures line)`, and for his chest `texture  render target gsa1_BGRA8888_0_<archive>_18_34 (mrd_064s_msmune, 64x64, address mode 34) made at its first use in ... ms; ... runs to paint; mirrored along U: 128x64` (if he first shows while a spawn's pre-warm runs, it reads `made at its first use while the pre-warm runs (its time counted with the pre-warm); ...` instead; the archive is 64 or 65: it follows the order the skins are first used). If the check says fewer than 8 of 8, or "first wrong at", please send the log. The "skin textures" lines for Metal and Mecha Sonic now end "... read back 8 of 8 texels as the module gives them, N of them within the gamma drift (worst ... levels of 255, 12 allowed: ...); its batches: ... textured, 0 white)", never "please report this line".
+4. Read the log first (`garrysmod/data/gsa1/log.txt`). At load you should see `self-check: picture readers on G-SA1's own samples: PNG ok, JPEG ok, DDS ok, PVMX ok, PVM ok, PRS ok, checkerboard ok`. There should be a `read N of N bytes` line for each model file of each skin, each with equal numbers and none `refused`. Your Mod Loader mod's SHA-256 line should say equal. The first time each skin is shown: `... found ... checkerboard` for a skin with pictures missing (your skin.ini skin) and all found for a skin with all its pictures (your Mod Loader mod), then `skin textures: ... made (painted; read back 8 of 8 texels ...)`. At each spawn: `render option ... taken` and `... does not turn Super (custom skins turn Super in beta 1c)`. Please send the log if a line is missing or says "no".
+5. Character Select on Sonic: press Up for Metal Sonic, Mecha Sonic, then each custom skin, then Sonic again; Down goes the other way. The counter counts every skin. Every custom skin shows a red circle.
+6. Pick your skin.ini skin: checkerboards on its body, eyes and ball, feet on the ground. Copy any PNG of yours into its `textures` folder as `0.png`. With the Mods page open it looks again by itself within about 2 seconds, or press "Look in the skins folder again". Show the skin again: one area is painted and the log says one more found. Remove the file afterwards. Then try "A missing picture of a custom skin is drawn as" White, then Sonic's own, then the checkerboard again; each should change at once.
+7. Pick your Mod Loader mod: it is painted in its own colours, and any shiny parts move with the camera. Its block on the Mods page shows: On; "Sonic's pictures" (pick another set and the look changes at once); "Super Sonic's pictures" greyed "beta 1c"; its own settings greyed with the reason; the line that its program is not run.
+8. Walk, jog, run, sprint and stop with each skin: the elbows, wrists, knees, toes and fingers stay closed. Try the stitch set to "both pieces meet halfway", then "Off" (the small gaps come back at once). Tell us which looks best. Each switch now has its log line: `skins  custom skins' stitch: stitched halfway (gsa1_skins_stitch 2): 1 worn skins changed at once; Character Select's circle always shows Sonic's own way (like Sonic's welds)`; a skin's own Stitch row writes `skins  <the skin>: its own setting "stitch" is now 2 (...)`; since beta 1b2 "Custom skins: feet" writes `skins  custom skins' feet: like Sonic's own (gsa1_skins_plant 1): ...` (or `always on the floor`, `off`) and "Hold the limbs' edges together where the game welds Sonic's" writes `skins  custom skins' limb edges held where the game welds Sonic's: off (gsa1_skins_rims 0): ...`. Character Select's circle keeps Sonic's own way whatever you choose (the Mods page says so).
+9. Jump and spin dash: each skin uses its own ball. A Mod Loader mod with a curled model shows it for a moment of a spin dash charge.
+10. Super Sonic: with 50 rings, no custom skin transforms in this build; the log says so. Plain Sonic still turns Super as before.
+11. Upgrades: no upgrade piece shows on any custom skin, and the circles are red. This comes in beta 1c.
+12. Charge a Light Speed Dash: each skin glows in its own body's shape, in the game's blue unless its skin.ini sets `glow_color`.
+13. The three new lines: on a copy of your skin.ini skin, add `voice=false`, `glow_color=7f00ff` and `trail_color=00ffcc`. Jump, spin, collect rings and get hurt: every sound plays, with no voice line. The glow is violet; the sparkles and streaks are teal (only the hue counts). Turn off "Custom skins use their own glow and trail colours" and "Custom skins follow their skin.ini voice setting": the game's colours and Sonic's voice come back at once.
+14. Your own name picture: set `auto_generate_name=false` with no `HUD/name.png`, and the made name still shows, with a log line saying why. Put your own `name.png` there and yours shows; the log's `your own ... read back` line confirms it. G-SA1 never changes the line in your file.
+15. The plate switch: on the Mods page, set your Mod Loader mod's "Nameplate text" to "The skin's own name". The plate changes. Then set it back.
+16. The Mods page updates by itself: with the page open, copy a skin folder in, rename one, or remove one. The page changes within a few seconds, with no restart. Turn a skin's "On" off and it leaves Character Select at once.
+17. As a follower: use the Followers page or the console (`gsa1_follower_spawn <console name>`; each skin's block on the Mods page shows its console name), and look on Character Select's circle and during an emote. The looks should match. The spawn tab does not list custom skins.
+18. Options: turn off "Read Sonic Adventure DX Mod Loader mods as skins" and your Mod Loader mod leaves the lists (the counter drops by one). Turn off "Load custom skins from garrysmod/data/gsa1/skins" and every custom skin leaves (Sonic 1/3).
+19. A broken file cannot hurt anything: put a text file renamed `test.sa1mdl` in your skin.ini skin's `models` folder and one renamed `1.png` in its `textures` folder. Each is refused with one log line and the rest stays as before. Remove them afterwards.
+20. Metal Sonic and plain Sonic look exactly as in beta 1a2, Mecha Sonic too apart from his mirrored pictures (lines 1 to 3), and Metal and Mecha never turn Super.
+21. Is it smooth with each skin, and with a few followers wearing them? A custom skin can have several times Sonic's detail.
+22. Afterwards: your skin.ini is unchanged, and the next session's manifest line still says 0 differ.
+23. A Mod Loader mod's lives icon is the mod's own. Turn off "Skins use their own life icon in the HUD" and Sonic's comes back.
+24. Your picture choice after a restart: pick the other Sonic set, then close and restart Garry's Mod. The same set shows, and the log's `picture choices from your last session` line names it.
+
+### The new options
+
+| ConVar | Default | Where (Q menu > Options > G-SA1) |
+|---|---|---|
+| `gsa1_skins_custom` | 1 | Mods: "Load custom skins from garrysmod/data/gsa1/skins" (off: none is read; one you are wearing keeps its look until you switch character) |
+| `gsa1_skins_plant` | 1 | Mods: "Custom skins: feet" (since beta 1b2 a choice of three, in play at once): 1 feet like Sonic's own (smooth; never snapped to the floor); 2 always on the floor (smooth); 0 off, where Sonic's body puts the skin. In beta 1b it was the box "Custom skins keep their feet on the ground"; a saved 0 stays 0 |
+| `gsa1_skins_stitch` | 1 | Mods: "Stitch custom skins where their pieces meet": 1 on, like Sonic's own welds; 2 on, both pieces meet halfway; 0 off, solid pieces (in play at once; Character Select's circle always shows Sonic's own way) |
+| `gsa1_skins_rims` | 1 | Mods: "Hold the limbs' edges together where the game welds Sonic's" (since beta 1b2; in play at once; greyed while no custom skin is stitched): a limb's open edge held to the next piece at the joints the game welds on Sonic (elbows, wrists, knees, toes, fingers); never the limbs that sit inside the body piece. 0: only the points that meet are joined |
+| `gsa1_skins_colors` | 1 | Mods: "Custom skins use their own glow and trail colours" (off: the game's blue) |
+| `gsa1_skins_voice` | 1 | Mods: "Custom skins follow their skin.ini voice setting" (off: every custom skin speaks with Sonic's voice) |
+| `gsa1_skins_life_icon` | 1 | Mods: "Skins use their own life icon in the HUD" (off: always the game's icon) |
+| `gsa1_skins_modloader` | 1 | Mods: "Read Sonic Adventure DX Mod Loader mods as skins" (off: only skin.ini skins) |
+| `gsa1_skins_manifest` | 1 | Mods: "Check Mod Loader mods' files against their mod.manifest" (size and SHA-256; a difference is only reported) |
+| `gsa1_skins_missing` | 0 | Mods: "A missing picture of a custom skin is drawn as": 0 a magenta and black checkerboard, 1 white, 2 Sonic's own Dreamcast picture of that number |
+| `gsa1_skins_pic_max` | 1024 | Mods: "Largest picture of a custom skin": 1024, 512 or 256 pixels a side |
+| `gsa1_skins_picsets` | (empty) | Mods, in each skin's block: the picture set choices ("Sonic's pictures"); this ConVar keeps them for the next session |
+| `gsa1_skins_modsettings` | (empty) | Mods, in a Mod Loader mod's block: its include folders you choose; this ConVar keeps them |
+| `gsa1_skin_<console name>_on` | 1 | Mods, the skin's block: "On: ... is on Character Select, a follower and in the console" |
+| `gsa1_skin_<console name>_stitch` | -1 | Mods, the skin's block: "Stitch" (-1 as for every custom skin, 1 like Sonic's welds, 2 halfway, 0 off) |
+| `gsa1_skin_<console name>_colors` | -1 | Mods, the skin's block: "Glow and trail colours" (-1 as for every custom skin, 1 its own, 0 the game's blue) |
+| `gsa1_skin_<console name>_voice` | -1 | Mods, the skin's block: "Voice" (-1 as for every custom skin, 1 as its skin.ini's voice line, 0 Sonic's voice) |
+| `gsa1_skin_<console name>_name` | 0 | Mods, the skin's block: "Name picture" (0 as its skin.ini says, 1 made by G-SA1, 2 your own picture) |
+| `gsa1_skin_<console name>_platepic` | 0 | Mods, the skin's block: "Nameplate picture" (as "Name picture") |
+| `gsa1_skin_<console name>_life` | -1 | Mods, the skin's block: "Life icon" (-1 as for every custom skin, 1 its own when it has one, 0 the game's) |
+| `gsa1_skin_<console name>_plate` | 0 | Mods, a Mod Loader mod's block: "Nameplate text" (0 BY and the mod's author, 1 the skin's own name; a skin.ini's `char_nameplate` always wins) |
+| `gsa1_skins_rescan` (command) | | Mods: button "Look in the skins folder again" |
+| `gsa1_skins_list`, `gsa1_skins_check`, `gsa1_skins_help` (commands) | | the console: the skins and their looks, a check of every skin, every skin.ini line with its default |
+
+The Character page has no new option: its old "Custom skins" block is now one line that points to the Mods page; Metal Sonic's and Mecha Sonic's settings stay on the Character page.
+
+### What only the game can show
+
+* **Mecha Sonic's mirrored pictures on screen.** Outside the game the painted pictures, sampled at the module's real texture positions, give exactly what the Dreamcast's mirrored repeat gives, point and smooth, at every corner of his chest; Garry's Mod's own texture sampling on screen is your game's.
+* **A custom skin's pictures painted in your game.** Both kinds of skin decode the same outside the game as an independent decoder does; the painting into Garry's Mod's render targets is your game's. The "skin textures" lines say how each read back.
+* **The gamma drift's tolerance.** The curve fits your log's two lines exactly; whether every picture of every skin reads back within 12 levels on your PC only your next log can say. A line that still says "please report this line" is a real fault.
+* **The look of the stitch** (which setting looks best), the feet on stairs, ramps and moving platforms, and how smooth it stays with detailed skins and followers.
+* The Mods page's layout on your screen, and how quickly it notices a new folder.
 ## What 1.0.0 beta 1a2 changes: the skins' names and nameplates never turn into black squares
 
 From your test of beta 1a (2026-11-09): "The pulsating names appear for a second and then turn into black squares". What only your game can show is at the top of the checklist.
@@ -94,7 +245,7 @@ From your test of beta 1 (2026-11-08): Metal Sonic and Mecha Sonic were pure whi
 
 ### The owner checklist
 
-1. Open Character Select on Sonic and press Up to Metal Sonic (2/3), then Up again to Mecha Sonic (3/3). **Both are in colour, not white.** Your log says "skin textures: Metal Sonic, archive 64: the module gives 9 of 9 ..." and a moment later "... 9 of 9 made (painted; read back ...; its batches: N textured, 0 white)"; for Mecha Sonic the same with archive 65 and 22 of 22 (the archive numbers follow the order the skins are first used). Pick each one, play a moment, and spawn each as a follower: still in colour?
+1. Open Character Select on Sonic and press Up to Metal Sonic (2/3), then Up again to Mecha Sonic (3/3). **Both are in colour, not white.** Your log says "skin textures: Metal Sonic, archive 64: the module gives 9 of 9 ..." and a moment later "... 9 of 9 made (painted; read back ...; its batches: N textured, 0 white)"; for Mecha Sonic the same with archive 65 and 22 of 22 (the archive numbers follow the order the skins are first used). (In your game beta 1a and 1a2 wrote "... painted, but 5 of 8 texels read back wrong ...: please report this line" there instead: a false alarm, explained in beta 1b's section above.) Pick each one, play a moment, and spawn each as a follower: still in colour?
 2. On Metal Sonic and Mecha Sonic: is his own name under him, in his colour with a black outline, in the ITC Bauhaus style, at the size and place of SONIC's? Is the nameplate there, in Gill Sans? Do both pulse like the game's own? Your log says "skin name drawn for Metal Sonic on Character Select (made, a render target of 1024 x 256)" and "... letters in rows A..B (the game's own: 36..215)". Do the letters look sharp, or a little soft?
 3. Press Y on Metal Sonic (your screenshot 15): no black boxes, no white specks, coloured names with black outlines. Your log says "text pictures: alpha check on page 1: ... ok". If it says "NOT OK, please report this line", every text is drawn with the plain font instead: tell us.
 4. The ball on the left: green for Sonic, Tails and the others; red for Metal Sonic and Mecha Sonic. The log says "bar: the support ball is quad 9 of 9 ...".

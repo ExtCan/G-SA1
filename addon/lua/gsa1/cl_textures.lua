@@ -107,6 +107,12 @@ T.WRAP_GOLD = WRAP_GOLD
 -- variant 16 + the skin's slot (the slot in the wrap's bits 9..12), the same way as the gold one; a refused variant draws the game's texture
 local WRAP_SKIN_TRAIL, WRAP_SKIN_SHIFT = 0x100, 9
 T.WRAP_SKIN_TRAIL = WRAP_SKIN_TRAIL
+-- 1.0.0-beta1b mirror fix (sadc/build/research/mirror; session.hpp WRAP_FLIP_U / _V; the owner: Mecha Sonic's chest "looks like it should be mirrored
+-- instead of repeated"): the game's mirrored repeat (SA1_MAT_FLIP_U / _V, the Dreamcast's "flip after 1.0") on an axis that is not clamped. Source has
+-- no mirror sampler flag, so such a render target is twice the texture's size along that axis: the texture, then its mirror image (runs painted twice),
+-- sampled with plain repeat; the module halves the batch's UVs on that axis, and sampling the doubled target at u / 2 is the texture at u mirrored
+local WRAP_FLIP_U, WRAP_FLIP_V = 0x20, 0x40
+T.WRAP_FLIP_U, T.WRAP_FLIP_V = WRAP_FLIP_U, WRAP_FLIP_V
 local DRAW_BLEND, DRAW_ALPHA_TEST, DRAW_DOUBLE_SIDED = 0x1, 0x2, 0x4
 local DRAW_UNLIT, DRAW_PALETTE_LIT, DRAW_ADDITIVE = 0x10, 0x20, 0x200
 -- archives whose textures are not listed for painting at a spawn (T.Prepare): OBJ_REGULAR (96 textures per character
@@ -183,6 +189,7 @@ T.infoErrors = T.infoErrors or {}
 -- many of its textures are painted into render targets, one of them read back (render.CapturePixels / ReadPixel, the alpha probe's and the canary's own calls)
 -- against the module's runs, and how many of the skin's batch materials were made on its render targets and how many on vgui/white:
 --   skin textures: Metal Sonic, archive 64: 9 of 9 made (painted; read back 8 of 8 texels as the module gives them; its batches: 14 textured, 0 white)
+-- (1.0.0-beta1b, land-b1b: a texel within READBACK_TOL of the module's colour counts as painted; the line names the ones the gamma curve moved: below)
 T.skinTitles = T.skinTitles or {}     -- [archive] = the title of the skin drawn from it (cl_warm.lua at the spawn, or T.SkinTitle's own find)
 T.skinChecked = T.skinChecked or {}   -- [kind .. "_" .. archive] = the self-check's first line (once per session)
 T.skinPaint = T.skinPaint or {}       -- [kind .. "_" .. archive] = the paint check still to make: { kind, archive, title, n, given }
@@ -196,6 +203,61 @@ function T.IsSkinArchive(archive)
     return first ~= nil and last ~= nil and archive ~= nil and archive >= first and archive <= last
 end
 
+-- 1.0.0-beta1b (lane r1b-module; sadc docs/research/gsa1_100_skins.md 3.7 T10, 3.10, RS2.11): a FILE skin's archive (a custom skin from
+-- garrysmod/data/gsa1/skins: libsa1 decodes its pictures into archive 64 + its slot, feat/cl_skinpics.lua) loaded, re-made in place (gsa1.SkinPictures)
+-- or released. T.DropArchive(archive, generation [, owner]) forgets every entry, info, check, paint, material and title of that archive (every kind), so
+-- the next frame's batches ask for the new textures, and from then on that archive's render targets are named "..._g<generation>_<w>x<h>" (a released
+-- slot taken by another skin, or a map change that starts libsa1's generations again, never meets an old target: whether Source would hand back a target
+-- of another size under the same name is UNVERIFIED). generation nil: the archive is no longer a file skin's (gsa1.SkinRelease). The same generation
+-- and owner again: nothing is dropped. Metal Sonic's and Mecha Sonic's archives are never dropped, so their render targets keep beta 1a's names byte
+-- for byte. Garry's Mod gives Lua no way to free a render target: the old ones stay in video memory until the game restarts. Returns the targets left.
+T.fileGen = T.fileGen or {}             -- [archive] = the name suffix of a file skin's render targets ("_g<generation>"); nil: not a file skin's archive
+T.fileOwner = T.fileOwner or {}         -- [archive] = the owner given with the generation (the skin's id)
+T.fileTitle = T.fileTitle or {}         -- [archive] = the name the log lines give a file skin (its folder: RS2.10, never a mod.ini name)
+T.fileGenUsed = T.fileGenUsed or {}     -- [archive .. suffix] = true: a generation met twice in a session gets a serial
+T.dropSerial = T.dropSerial or 0
+local function archive_of_key(k)
+    return tonumber(string.match(k, "^%-?%d+_(%d+)"))
+end
+function T.DropArchive(archive, generation, owner, title)
+    archive = tonumber(archive)
+    if not archive or not T.IsSkinArchive(archive) then return 0 end
+    local g = tonumber(generation)
+    local want = g and string.format("_g%d", g) or nil
+    local cur = T.fileGen[archive]
+    if want and cur and T.fileOwner[archive] == owner and (cur == want or string.sub(cur, 1, #want + 1) == want .. "_") then return 0 end
+    local left = 0
+    for k, e in pairs(T.entries) do
+        if (e and e.archive == archive) or (e == false and archive_of_key(k) == archive) then
+            if e then left = left + 1 end
+            T.entries[k] = nil
+        end
+    end
+    for i = #T.queue, 1, -1 do
+        if T.queue[i].archive == archive then table.remove(T.queue, i) end
+    end
+    for i = #T.later, 1, -1 do
+        if T.later[i][2] == archive then table.remove(T.later, i) end
+    end
+    for _, tbl in ipairs({ T.infos, T.infoErrors, T.skinChecked, T.skinPaint, T.skinPainted, T.skinMats }) do
+        for k in pairs(tbl) do
+            if archive_of_key(k) == archive then tbl[k] = nil end
+        end
+    end
+    T.skinTitles[archive] = nil
+    T.ForgetKeys()
+    if want then
+        if T.fileGenUsed[archive .. want] then
+            T.dropSerial = T.dropSerial + 1
+            want = want .. "_" .. T.dropSerial
+        end
+        T.fileGenUsed[archive .. want] = true
+    end
+    T.fileGen[archive], T.fileOwner[archive] = want, want and owner or nil
+    T.fileTitle[archive] = want and type(title) == "string" and title or nil
+    T.skinTitles[archive] = T.fileTitle[archive]
+    return left
+end
 local function worn_title(C, archive)
     if not (type(C) == "table" and C.skin and C.id and gsa1 and gsa1.SkinArchive) then return nil end
     if gsa1.SkinArchive(C.id) ~= archive then return nil end
@@ -246,7 +308,7 @@ function T.SkinCheck(kind, archive, title)
     if T.skinChecked[key] then return T.skinChecked[key] end
     T.skinChecked[key] = "(checking)"      -- (info_of below comes back here)
     if title then T.skinTitles[archive] = T.skinTitles[archive] or title end
-    title = title or T.SkinTitle(archive) or ("the skin of character " .. tostring(kind))
+    title = T.fileTitle[archive] or title or T.SkinTitle(archive) or ("the skin of character " .. tostring(kind))
     local n, err = nil, "this module has no gsa1.TextureCount"
     if gsa1 and gsa1.TextureCount then n, err = gsa1.TextureCount(kind, archive) end
     local line
@@ -328,23 +390,43 @@ function T.Get(kind, archive, index, wrap, urgent, why)
     if band(wrap, WRAP_CLAMP_U) ~= 0 then flags = bor(flags, TF_CLAMPS) end
     if band(wrap, WRAP_CLAMP_V) ~= 0 then flags = bor(flags, TF_CLAMPT) end
     if band(wrap, WRAP_POINT) ~= 0 then flags = bor(flags, TF_POINTSAMPLE) end
-    local rt = GetRenderTargetEx("gsa1_" .. T.format.name .. "_" .. key, info.w, info.h, RT_SIZE_LITERAL,
-        MATERIAL_RT_DEPTH_NONE, flags, 0, T.format.fmt)
+    -- (mirror fix: a mirrored axis, never a clamped one, doubles the target along it; its sampler flag stays repeat)
+    local fu = band(wrap, WRAP_FLIP_U) ~= 0 and band(wrap, WRAP_CLAMP_U) == 0
+    local fv = band(wrap, WRAP_FLIP_V) ~= 0 and band(wrap, WRAP_CLAMP_V) == 0
+    local tw, th = info.w * (fu and 2 or 1), info.h * (fv and 2 or 1)
+    -- (1.0.0-beta1b: a file skin's archive names its targets after its pictures' generation and size: T.DropArchive)
+    local fg = T.fileGen[archive]
+    local rt = GetRenderTargetEx("gsa1_" .. T.format.name .. "_" .. key .. (fg and (fg .. "_" .. info.w .. "x" .. info.h) or ""), tw, th,
+        RT_SIZE_LITERAL, MATERIAL_RT_DEPTH_NONE, flags, 0, T.format.fmt)
     e = { key = key, rt = rt, info = info, pos = 1, done = false, kind = kind, archive = archive, index = index,
-          mask = band(wrap, WRAP_MASK) ~= 0, gold = gold }
+          mask = band(wrap, WRAP_MASK) ~= 0, gold = gold, fu = fu, fv = fv, tw = tw, th = th, copies = (fu and 2 or 1) * (fv and 2 or 1) }
     T.entries[key] = e
+    -- (mirror fix: the session's first mirrored target is read back once it is painted: the "mirror check" line, hook gsa1_texture_mirrorcheck)
+    -- (land-b1b, the verifier's LOW: a pending target dropped by T.DropArchive and made again takes the new one, so a remade entry is never skipped)
+    local mp = T.mirrorPending
+    if (fu or fv) and not e.mask and not gold and not T.mirrorChecked and (not mp or T.entries[mp.key] ~= mp) then T.mirrorPending = e end
     T.created = T.created + 1
     enqueue(e, urgent)
+    local mtail = (fu or fv) and string.format("; mirrored along %s: %dx%d", fu and fv and "U and V" or (fu and "U" or "V"), tw, th) or ""
     if why then
         prof("Texture target", t0)
         if GSA1.WarmRunning and GSA1.WarmRunning() then
             -- a new character's first frames while its pre-warm runs: counted with the pre-warm
             if GSA1.WarmTarget then GSA1.WarmTarget(SysTime() - t0) end
+            -- (land-b1b, the mirror verifier's LOW: a mirrored target's line is written here too, so the log always names every doubled target)
+            if mtail ~= "" and GSA1.Log then
+                GSA1.Log("texture", "render target %s (%s, %dx%d, address mode %d) made at its %s while the pre-warm runs (its time counted with the "
+                    .. "pre-warm); %d runs to paint%s", rt:GetName(), tostring(info.name), info.w, info.h, wrap, why, info.nruns or 0, mtail)
+            end
         elseif GSA1.Log then
             GSA1.Log("texture", "render target %s (%s, %dx%d, address mode %d) made at its %s in %.2f ms; %d runs to "
-                .. "paint", rt:GetName(), tostring(info.name), info.w, info.h, wrap, why, (SysTime() - t0) * 1000,
-                info.nruns or 0)
+                .. "paint%s", rt:GetName(), tostring(info.name), info.w, info.h, wrap, why, (SysTime() - t0) * 1000,
+                info.nruns or 0, mtail)
         end
+    elseif mtail ~= "" and GSA1.Log then
+        -- (a mirrored target made ahead of its first use: the pre-warm or a list; none does today, cl_warm.lua warms the clamped states)
+        GSA1.Log("texture", "render target %s (%s, %dx%d, address mode %d) made ahead of its first use; %d runs to paint%s", rt:GetName(),
+            tostring(info.name), info.w, info.h, wrap, info.nruns or 0, mtail)
     end
     return e
 end
@@ -419,11 +501,82 @@ end
 
 local a0buf = {}   -- the alpha-0 runs of a slice (painted in a second pass: fix 2c), reused
 
+-- 1.0.0-beta1b mirror fix: the painter of a mirrored entry (e.copies 2 or 4: e.fu / e.fv, a target of e.tw x e.th): paint_some's own steps, each run
+-- (x, y, len) drawn as it is and as its mirror images, at (2W - x - len, y) along U, at (x, 2H - 1 - y) along V, at both for both; the alpha-0 pass
+-- likewise. The budget counts rectangles: floor(budget / copies) runs (at least 1); returns the rectangles drawn (runs x copies)
+local function paint_mirrored(e, budget)
+    local info = e.info
+    local runs, nruns = info.runs, info.nruns
+    local copies = e.copies
+    local fu, fv = e.fu, e.fv
+    local W2, H2 = 2 * info.w, 2 * info.h
+    local first = e.pos
+    local last = math.min(nruns, first + math.max(1, math.floor(budget / copies)) - 1)
+    local byte, setcolor, rect = string.byte, surface.SetDrawColor, surface.DrawRect
+    local mask, exact = e.mask, T.a0mode ~= "alpha1"
+    local drawclear = T.clearMode == "draw"
+    -- a run and its mirror images
+    local function rect4(x, y, l)
+        rect(x, y, l, 1)
+        if fu then rect(W2 - x - l, y, l, 1) end
+        if fv then
+            rect(x, H2 - 1 - y, l, 1)
+            if fu then rect(W2 - x - l, H2 - 1 - y, l, 1) end
+        end
+    end
+    render.PushRenderTarget(e.rt)
+    render.OverrideAlphaWriteEnable(true, true)
+    if first == 1 and not drawclear then
+        render.Clear(0, 0, 0, 0)
+    end
+    cam.Start2D()
+    render.OverrideBlend(true, B_ONE, B_ZERO, FUNC_ADD, B_ONE, B_ZERO, FUNC_ADD)
+    if first == 1 and drawclear then draw_fill(e.tw, e.th, 0, 0, 0, 0) end
+    draw.NoTexture()
+    local na0 = 0
+    for r = first, last do
+        local o = (r - 1) * 10 + 1
+        local x0, x1, y0, y1, l0, l1, cr, cg, cb, ca = byte(runs, o, o + 9)
+        if mask then
+            if ca > 0 then
+                setcolor(ca, ca, ca, 255)
+                rect4(x0 + x1 * 256, y0 + y1 * 256, l0 + l1 * 256)
+            end
+        elseif ca > 0 then
+            setcolor(cr, cg, cb, ca)
+            rect4(x0 + x1 * 256, y0 + y1 * 256, l0 + l1 * 256)
+        elseif exact then
+            na0 = na0 + 1
+            a0buf[na0] = o
+        else
+            setcolor(cr, cg, cb, 1)
+            rect4(x0 + x1 * 256, y0 + y1 * 256, l0 + l1 * 256)
+        end
+    end
+    if na0 > 0 then
+        render.OverrideBlend(true, B_ONE, B_ZERO, FUNC_ADD, B_ZERO, B_ZERO, FUNC_ADD)
+        for k = 1, na0 do
+            local o = a0buf[k]
+            local x0, x1, y0, y1, l0, l1, cr, cg, cb = byte(runs, o, o + 8)
+            setcolor(cr, cg, cb, 255)
+            rect4(x0 + x1 * 256, y0 + y1 * 256, l0 + l1 * 256)
+        end
+    end
+    render.OverrideBlend(false)
+    cam.End2D()
+    render.OverrideAlphaWriteEnable(false)
+    render.PopRenderTarget()
+    e.pos = last + 1
+    if e.pos > nruns then e.done = true end
+    return (last - first + 1) * copies
+end
+
 -- paints up to `budget` runs of entry e; returns the number painted. The first slice clears the target (colour only, or
 -- by drawing: T.clearMode). Runs with alpha > 0: their colour; runs with alpha 0 (the module leaves out (0,0,0,0), so
 -- these carry RGB): the colour with alpha 0 (T.a0mode "exact") or alpha 1 ("alpha1"); a mask entry (WRAP_MASK): RGB =
--- the texel's alpha, alpha 255
+-- the texel's alpha, alpha 255. (mirror fix: a mirrored entry goes to paint_mirrored; the rest of this function is unchanged)
 local function paint_some(e, budget)
+    if (e.copies or 1) > 1 then return paint_mirrored(e, budget) end
     local info = e.info
     local runs, nruns = info.runs, info.nruns
     local first = e.pos
@@ -489,7 +642,7 @@ local function clear_only(e)
     if T.clearMode == "draw" then
         cam.Start2D()
         render.OverrideBlend(true, B_ONE, B_ZERO, FUNC_ADD, B_ONE, B_ZERO, FUNC_ADD)
-        draw_fill(e.info.w, e.info.h, 0, 0, 0, 0)
+        draw_fill(e.tw or e.info.w, e.th or e.info.h, 0, 0, 0, 0)   -- (mirror fix: the whole target, e.tw x e.th)
         render.OverrideBlend(false)
         cam.End2D()
     else
@@ -845,13 +998,15 @@ function T.RepaintAll(why)
     end
 end
 
--- painting under way: one "paint" line in the session log when the queue runs empty
+-- painting under way: one "paint" line in the session log when the queue runs empty. (land-b1b, the mirror verifier's LOW: P.runs counts the module's runs;
+-- a mirrored target draws each run 2 or 4 times, and only then the line adds the rectangles drawn, P.rects)
 local function paint_done()
     local P = T.paint
     T.paint = nil
     if P and GSA1.Log then
-        GSA1.Log("paint", "%d textures (%d runs) painted in %.1f ms over %d frames (at most %.1f ms in one frame)%s",
-            P.textures, P.runs, P.ms, P.frames, P.maxms, P.why and (": " .. P.why) or "")
+        GSA1.Log("paint", "%d textures (%d runs%s) painted in %.1f ms over %d frames (at most %.1f ms in one frame)%s",
+            P.textures, P.runs, (P.rects or P.runs) ~= P.runs and string.format(", drawn as %d rectangles with the mirror images", P.rects) or "",
+            P.ms, P.frames, P.maxms, P.why and (": " .. P.why) or "")
     end
 end
 
@@ -873,19 +1028,23 @@ local function paint_frame()
     end
     local P = T.paint
     if not P then
-        P = { t0 = t0, frames = 0, runs = 0, textures = 0, ms = 0, maxms = 0, why = T.paintWhy }
+        P = { t0 = t0, frames = 0, runs = 0, rects = 0, textures = 0, ms = 0, maxms = 0, why = T.paintWhy }
         T.paint = P
         T.paintWhy = nil
     end
     local budget0 = GSA1.cv.paint_budget:GetInt()
     local budget = budget0
+    local runs, rects = 0, 0
     while budget > 0 and #T.queue > 0 do
         local e = T.queue[1]
         if e.info.nruns == 0 then
             clear_only(e)
             e.done = true
         else
-            budget = budget - paint_some(e, budget)
+            local p0 = e.pos
+            local used = paint_some(e, budget)
+            budget = budget - used
+            runs, rects = runs + (e.pos - p0), rects + used
         end
         if e.done then
             e.queued = false
@@ -894,7 +1053,7 @@ local function paint_frame()
         end
     end
     local ms = (SysTime() - t0) * 1000
-    P.frames, P.runs, P.ms = P.frames + 1, P.runs + (budget0 - math.max(budget, 0)), P.ms + ms
+    P.frames, P.runs, P.rects, P.ms = P.frames + 1, P.runs + runs, (P.rects or 0) + rects, P.ms + ms
     if ms > P.maxms then P.maxms = ms end
     if #T.queue == 0 then paint_done() end
     if GSA1.HitchAdd then GSA1.HitchAdd("Texture paint", SysTime() - t0) end
@@ -969,6 +1128,7 @@ hook.Add("PostRender", "gsa1_texture_check", function()
         check_request = nil
         local textures, samples, bad, worst = 0, 0, 0, 0
         local asamples, abad, aworst, transparent = 0, 0, 0, 0
+        local mtextures, msamples, mbad, mworst = 0, 0, 0, 0   -- (mirror fix: the mirrored copies of mirrored targets)
         for _, e in pairs(T.entries) do
             -- (0.9.4a: a golden variant's render target is left out: gsa1.TexturePixel reads the game's texture)
             if e and e.done and not e.mask and not e.gold then
@@ -995,20 +1155,48 @@ hook.Add("PostRender", "gsa1_texture_check", function()
                                 a and math.abs(a - ea) or 0)
                             if d > 2 then
                                 bad = bad + 1
-                                if bad <= req.show then
+                                if bad <= req.show and T.fileGen[e.archive] then
+                                    GSA1.Msg("texture %s (%s) at %d,%d: painted and decoded differ", e.key, e.info.name, x, y)
+                                elseif bad <= req.show then
                                     GSA1.Msg("texture %s (%s) at %d,%d: painted %d %d %d %s, decoded %d %d %d %d", e.key,
                                         e.info.name, x, y, r, g, b, tostring(a), er, eg, eb, ea)
                                 end
                             end
                             worst = math.max(worst, d)
+                            -- (mirror fix: the same texel in each mirror image of a mirrored target reads back as the texel itself. land-b1b: judged
+                            -- against the texel's own read-back, never the module's colour, which the line above judges: the mirror only)
+                            if e.fu or e.fv then
+                                for m = 1, (e.fu and e.fv) and 3 or 1 do
+                                    local mx = (e.fu and m ~= 2) and (2 * w - 1 - x) or x
+                                    local my = (e.fv and (m >= 2 or not e.fu)) and (2 * h - 1 - y) or y
+                                    local qr, qg, qb, qa = render.ReadPixel(mx, my)
+                                    if qr then
+                                        msamples = msamples + 1
+                                        local dm = ea == 0 and 0 or math.max(math.abs(qr - r), math.abs(qg - g), math.abs(qb - b),
+                                            (qa and a) and math.abs(qa - a) or 0)
+                                        if dm > 2 then
+                                            mbad = mbad + 1
+                                            if mbad <= req.show then
+                                                GSA1.Msg("texture %s (%s) at %d,%d: its mirror image at %d,%d differs", e.key, e.info.name, x, y, mx, my)
+                                            end
+                                        end
+                                        mworst = math.max(mworst, dm)
+                                    end
+                                end
+                            end
                         end
                     end
                 end
                 render.PopRenderTarget()
+                if e.fu or e.fv then mtextures = mtextures + 1 end
             end
         end
         GSA1.Msg("texture check: %d render targets, %d samples, %d differ by more than 2 (worst %d)", textures, samples,
             bad, worst)
+        if mtextures > 0 then
+            GSA1.Msg("texture check, mirrored: %d mirrored render targets, %d samples of their mirror images, %d differ by more than 2 (worst %d)",
+                mtextures, msamples, mbad, mworst)
+        end
         if asamples > 0 then
             GSA1.Msg("texture check, alpha: %d samples (%d not opaque), %d differ by more than 2 (worst %d)", asamples,
                 transparent, abad, aworst)
@@ -1038,9 +1226,105 @@ hook.Add("PostRender", "gsa1_texture_check", function()
     if GSA1.HitchAdd then GSA1.HitchAdd("Texture check", SysTime() - t0) end
 end)
 
--- 1.0.0-beta1a (lane b1a-tex; the verifier's LOW: the first line only says the module gave the runs). A skin's paint check: up to 8 texels of a painted render
--- target (runs with alpha > 0, spread over the texture) read back with ONE render.CapturePixels and compared with the module's runs (2 of 255 allowed, as
--- gsa1_texcheck). Returns { n, good, swapped, bad (the first wrong texel), unreadable, err }
+-- 1.0.0-beta1b mirror fix: the self-check of the session's first mirrored render target (T.mirrorPending, set by T.Get), once, in a frame with nothing to
+-- paint: up to 8 texels of its runs (alpha > 0, spread over the texture: positions only) read back with ONE render.CapturePixels, and each of its mirror
+-- images read back against it (2 of 255 allowed). land-b1b (the mirror verifier's MEDIUM): it judges ONLY the mirror, the read-back of the doubled target
+-- against itself, never the module's colours: Garry's Mod paints through its gamma curve, which moves dark colours by up to 9 levels (READBACK_TOL, below),
+-- the same in both copies; whether the colours are the module's is the "skin textures" line's job (T.SkinPaintCheck) and gsa1_texcheck's. One "texture"
+-- line in the session log (coordinates and counts only, never texel values: a file skin's pictures are a mod's). Returns the line (tests)
+function T.MirrorCheck(e)
+    local info = e.info
+    local runs, nruns = info.runs, tonumber(info.nruns) or 0
+    local w, h = info.w, info.h
+    local picks = {}
+    local step = math.max(1, math.floor(nruns / 8))
+    for r = 1, nruns, step do
+        local o = (r - 1) * 10 + 1
+        local x0, x1, y0, y1, l0, l1, _, _, _, ca = string.byte(runs, o, o + 9)
+        -- (a run's middle texel: its mirror image is the same run's, mirrored)
+        if ca and ca > 0 then picks[#picks + 1] = { x0 + x1 * 256 + math.floor((l0 + l1 * 256 - 1) / 2), y0 + y1 * 256 } end
+        if #picks >= 8 then break end
+    end
+    local good, unreadable, first = 0, false, nil
+    render.PushRenderTarget(e.rt)
+    local ok, err = pcall(function()
+        render.CapturePixels()
+        for _, p in ipairs(picks) do
+            local x, y = p[1], p[2]
+            local r, g, b, a = render.ReadPixel(x, y)
+            if r == nil then
+                unreadable = true
+                return
+            end
+            local where = nil
+            for m = 1, (e.fu and e.fv) and 3 or 1 do
+                local mx = (e.fu and m ~= 2) and (2 * w - 1 - x) or x
+                local my = (e.fv and (m >= 2 or not e.fu)) and (2 * h - 1 - y) or y
+                local qr, qg, qb, qa = render.ReadPixel(mx, my)
+                if qr == nil or math.max(math.abs(qr - r), math.abs(qg - g), math.abs(qb - b), (a and qa) and math.abs(qa - a) or 0) > 2 then
+                    where = where or string.format("%d,%d (its mirror image at %d,%d)", x, y, mx, my)
+                end
+            end
+            if where then
+                first = first or where
+            else
+                good = good + 1
+            end
+        end
+    end)
+    render.PopRenderTarget()
+    local along = e.fu and e.fv and "U and V" or (e.fu and "U" or "V")
+    local line
+    if not ok then
+        line = string.format("mirror check: render target %s (%s, mirrored along %s, %dx%d): the read-back failed (%s)", e.rt:GetName(), tostring(info.name),
+            along, e.tw, e.th, tostring(err))
+    elseif unreadable then
+        line = string.format("mirror check: render target %s (%s, mirrored along %s, %dx%d): render.ReadPixel gives nothing here, not checked", e.rt:GetName(),
+            tostring(info.name), along, e.tw, e.th)
+    else
+        line = string.format("mirror check: render target %s (%s, mirrored along %s, %dx%d): %d of %d texels read back equal in their mirror image%s "
+            .. "(within 2 of 255; the colours themselves: the skin textures line)%s", e.rt:GetName(), tostring(info.name), along, e.tw, e.th, good, #picks,
+            (e.fu and e.fv) and "s" or "", first and ("; first wrong at " .. first) or "")
+    end
+    if GSA1.Log then GSA1.Log("texture", "%s", line) end
+    return line
+end
+-- (land-b1b: the pending target was dropped (T.DropArchive): another mirrored target not yet checked takes its place, the remade one among them)
+local function next_mirrored()
+    for _, x in pairs(T.entries) do
+        if x and (x.fu or x.fv) and not x.mask and not x.gold then return x end
+    end
+    return nil
+end
+hook.Add("PostRender", "gsa1_texture_mirrorcheck", function()
+    local e = T.mirrorPending
+    if not e then return end
+    if T.entries[e.key] ~= e then
+        T.mirrorPending = next_mirrored()
+        return
+    end
+    if not e.done or #T.queue > 0 then return end
+    T.mirrorPending, T.mirrorChecked = nil, true
+    local t0 = SysTime()
+    T.MirrorCheck(e)
+    if GSA1.HitchAdd then GSA1.HitchAdd("Texture check", SysTime() - t0) end
+end)
+-- 1.0.0-beta1b (land-b1b; the owner's log on beta 1a2: "skin textures: Metal Sonic, archive 64: 9 of 9 painted, but 5 of 8 texels read back wrong
+-- (mrd_064s_msyelw at 0,0: read 90 84 2 255, the module 90 85 8 255 ...): please report this line", Mecha Sonic "2 of 8 ... read 223 175 2 255, the module
+-- 222 174 8 255"). WHY A READ-BACK DRIFTS: Garry's Mod paints a render target through its gamma curve: the painter's colour is made linear with the power
+-- 2.2 and written back with the sRGB curve, read = 255 * sRGB((v / 255) ^ 2.2) per colour channel, alpha untouched. MEASURED (sadc build/research/r100/
+-- land-b1b/drift_measure.log, the real module's skin textures through skin_read_back's own picks): that curve gives 90 84 2 for 90 85 8 and 223 175 2 for
+-- 222 174 8, and 5 of 8 and 2 of 8 moved by more than 2 for the two textures the owner's log names, exactly the owner's lines; the alpha probe's 96 -> 96 and
+-- the lit probe's "this Garry's Mod blends in linear light" agree. The curve darkens dark colours by up to 9 levels (at 15 and 16 of 255), by more than 2 only
+-- from 3 to 61, and moves the rest by 1 or less. Whether Source's shader or DXVK does the step is UNVERIFIED (the curve is measured, not the place).
+-- So a texel counts as painted when each colour channel is within READBACK_TOL (12: the curve's 9, the 2 the other checks allow, and 1) of the module's and
+-- its alpha within 2: a white skin (255 where the module gives a dark colour), an unpainted target (alpha 0) or red and blue the other way round is still
+-- far off and still "please report this line". A drift the curve explains is written as such, with the tolerance, never as a fault.
+local READBACK_TOL, READBACK_TOL_ALPHA = 12, 2
+T.READBACK_TOL = READBACK_TOL
+-- A skin's paint check: up to 8 texels of a painted render target (runs with alpha > 0, spread over the texture) read back with ONE render.CapturePixels and
+-- compared with the module's runs. Returns { n, good, exact, drift, worst (the largest drift of a good texel), swapped, bad (the first wrong texel), unreadable,
+-- err }
 local function skin_read_back(e)
     local info = e.info
     local runs, nruns = info.runs, tonumber(info.nruns) or 0
@@ -1052,7 +1336,7 @@ local function skin_read_back(e)
         if ca and ca > 0 then picks[#picks + 1] = { x0 + x1 * 256, y0 + y1 * 256, cr, cg, cb, ca } end
         if #picks >= 8 then break end
     end
-    local res = { n = #picks, good = 0, swapped = 0 }
+    local res = { n = #picks, good = 0, exact = 0, drift = 0, worst = 0, swapped = 0 }
     if #picks == 0 then return res end
     render.PushRenderTarget(e.rt)
     local ok, err = pcall(function()
@@ -1063,14 +1347,21 @@ local function skin_read_back(e)
                 res.unreadable = true
                 return
             end
-            local d = math.max(math.abs(r - p[3]), math.abs(g - p[4]), math.abs(b - p[5]), a and math.abs(a - p[6]) or 0)
-            if d <= 2 then
-                res.good = res.good + 1
+            local dc = math.max(math.abs(r - p[3]), math.abs(g - p[4]), math.abs(b - p[5]))
+            local da = a and math.abs(a - p[6]) or 0
+            if dc <= 2 and da <= 2 then
+                res.good, res.exact = res.good + 1, res.exact + 1
+            elseif dc <= READBACK_TOL and da <= READBACK_TOL_ALPHA then
+                -- (the gamma curve's drift: painted, a few levels darker or lighter)
+                res.good, res.drift = res.good + 1, res.drift + 1
+                if dc > res.worst then res.worst = dc end
             else
                 -- (red and blue the other way round: how render.ReadPixel orders them, not the texture)
-                if math.max(math.abs(b - p[3]), math.abs(g - p[4]), math.abs(r - p[5])) <= 2 then res.swapped = res.swapped + 1 end
-                res.bad = res.bad or string.format("%s at %d,%d: read %d %d %d %s, the module %d %d %d %d", tostring(info.name), p[1], p[2], r, g, b,
-                    tostring(a), p[3], p[4], p[5], p[6])
+                if math.max(math.abs(b - p[3]), math.abs(g - p[4]), math.abs(r - p[5])) <= READBACK_TOL and da <= READBACK_TOL_ALPHA then res.swapped = res.swapped + 1 end
+                -- (1.0.0-beta1b, T9: a file skin's pictures are a mod's: their texels never reach the log)
+                res.bad = res.bad or (T.fileGen[e.archive] and string.format("%s at %d,%d: differs", tostring(info.name), p[1], p[2])
+                    or string.format("%s at %d,%d: read %d %d %d %s, the module %d %d %d %d", tostring(info.name), p[1], p[2], r, g, b,
+                    tostring(a), p[3], p[4], p[5], p[6]))
             end
         end
     end)
@@ -1101,17 +1392,19 @@ function T.SkinPaintCheck(P)
     if made == 0 then
         return head .. string.format("0 of %d painted (no render target was finished; %s): please report this line", P.n, mats)
     end
-    local rb = best and skin_read_back(best) or { n = 0, good = 0, swapped = 0 }
+    local rb = best and skin_read_back(best) or { n = 0, good = 0, exact = 0, drift = 0, worst = 0, swapped = 0 }
     if rb.err or rb.unreadable then
         return head .. string.format("%d of %d made (painted%s; not read back: %s; %s)", made, P.n, short,
             rb.err or "render.ReadPixel gives nothing here", mats)
     elseif rb.bad then
-        return head .. string.format("%d of %d painted, but %d of %d texels read back wrong (%s%s; %s): please report this line", made, P.n,
-            rb.n - rb.good, rb.n, rb.bad, rb.swapped > 0 and "; red and blue read swapped" or "", mats)
+        return head .. string.format("%d of %d painted, but %d of %d texels read back wrong (%s; more than %d of 255 off, more than Garry's Mod's gamma curve "
+            .. "moves a colour%s; %s): please report this line", made, P.n, rb.n - rb.good, rb.n, rb.bad, READBACK_TOL,
+            rb.swapped > 0 and "; red and blue read swapped" or "", mats)
     end
-    return head .. string.format("%d of %d made (painted%s; read back %d of %d texels as the module gives them; %s)", made, P.n, short, rb.good, rb.n, mats)
+    local drift = rb.drift > 0 and string.format(", %d of them within the gamma drift (worst %d levels of 255, %d allowed: Garry's Mod paints render targets "
+        .. "through its gamma curve, which darkens dark colours by up to 9 levels)", rb.drift, rb.worst, READBACK_TOL) or ""
+    return head .. string.format("%d of %d made (painted%s; read back %d of %d texels as the module gives them%s; %s)", made, P.n, short, rb.good, rb.n, drift, mats)
 end
-
 hook.Add("PostRender", "gsa1_texture_skincheck", function()
     if next(T.skinPaint) == nil then return end
     if #T.queue > 0 or #T.later > 0 or (GSA1.WarmRunning and GSA1.WarmRunning()) then return end

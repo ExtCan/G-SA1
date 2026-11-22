@@ -4,6 +4,9 @@
 -- wrong face and never drew (sadc/build/research/b1a/b1a-text/NOTES.md); the ones it listed in hud/generated.txt are deleted once. A name.png / nameplate.png the owner put in the skin's hud folder
 -- (not listed there, or newer than the list) is used as it is and never touched. NO FONT is shipped: the pictures use feat/sh_text.lua's elements skin_name (Bauhaus, the game's own names' face) and
 -- skin_plate (Gill Sans Bold, the game's own plates'), the owner's test fonts if they are there, else a family Windows has. Nothing of the game's is here: only numbers MEASURED on its pictures.
+-- 1.0.0-beta1b (lane r1b-gsa1b; sadc docs/research/gsa1_100_skins.md 3.9.4, 3.9.9 with RS2.2, RS2.10, RS2.20; the owner's answer 36, rounds plan 14.1bp): a CUSTOM skin (e.custom, a folder of the skins folder)
+-- follows its own skin.ini words (H.Wants): its own name.png / nameplate.png only with auto_generate_* false, else, and whenever its picture is missing or unreadable, the made one (never the game's);
+-- nothing is ever written or deleted in a custom skin's folder; a log line never carries a mod's own words (H.LogName, H.LogText). Metal Sonic and Mecha Sonic keep beta 1a's rule unchanged.
 GSA1 = GSA1 or {}
 local H = GSA1.SkinHud or {}
 GSA1.SkinHud = H
@@ -74,11 +77,26 @@ function H.Fit(L, th, adv, n, m)
 end
 
 -- the picture's file names in a skin's hud folder (only these two, by the ini's own keys; an odd location gives nil and the game's picture stays). Lower case: Garry's Mod writes the data folder so
--- (the owner's folders read "hud"); Windows finds either
+-- (the owner's folders read "hud"); Windows finds either. 1.0.0-beta1b: a custom skin's paths keep the case of its folder as the scan found it (K.Folder), spaces and capitals included
+-- 1.0.0-beta1b repair (r1b-verify-gsa1b's LOW: a folder "My..Skin", which Windows allows, made K.Location refuse the whole path, so the owner's own picture was never used and no line said why): a
+-- custom skin's place by THE SCAN'S OWN RULE (feat/cl_skinsfile.lua hud_pictures: feat/sh_skinsini.lua I.Path on the skin.ini's place alone, inside the folder the scan listed), so the HUD loads the
+-- very file whose header the scan checked; a '..' part, a drive or an absolute place is still refused there. (I.Path not loaded: K.Location, beta 1a's)
+local function custom_place(K, e, loc)
+    local I = GSA1.SkinsIni
+    if not (I and I.Path) then return K.Location(e, loc) end
+    if type(loc) ~= "string" or loc == "" then return nil end
+    local rel = I.Path(loc, { max = I.CAPS and I.CAPS.location_bytes or nil })
+    return rel and (K.Folder(e) .. "/" .. rel) or nil
+end
 function H.Paths(e)
     local K = GSA1.Skins
     if not (K and K.Folder and e and e.id and e.base) then return nil end
-    local dir = string.lower(K.Folder(e) .. "/HUD")
+    local keep = e.custom == true
+    local dir = K.Folder(e) .. "/HUD"
+    if not keep then dir = string.lower(dir) end
+    if keep then
+        return { dir = dir, list = dir .. "/" .. H.GENERATED, name = custom_place(K, e, e.name_tex_location), plate = custom_place(K, e, e.nameplate_tex_location) }
+    end
     local function low(p) return p and string.lower(p) or nil end
     return { dir = dir, list = dir .. "/" .. H.GENERATED, name = low(K.Location(e, e.name_tex_location)), plate = low(K.Location(e, e.nameplate_tex_location)) }
 end
@@ -113,10 +131,20 @@ function H.IsMade(set, base, t_file, t_list)
     return true
 end
 
--- what to do for one picture: "load" (the owner's own file is there), "make" (none, and auto_generate_* is on), "none"
-function H.Wants(e, which, exists)
+-- what to do for one picture: "load" (the owner's own file is there), "make" (none, and auto_generate_* is on), "none".
+-- 1.0.0-beta1b, ANSWER 36 (gsa1_100_skins.md 3.9.9's table; keys 4): a custom skin's own words decide. auto_generate_* true (or absent) -> "make", and a picture that is there is not used (why
+-- "unused", said once); false -> "load" when the picture is there and the scan's header verdict `bad` says nothing, else "make" (the made one, never the game's: why "missing" or `bad`).
+-- -> what, why (nil: nothing to say). The built-in skins keep beta 1a's rule (a picture there is used)
+function H.Wants(e, which, exists, bad)
+    local auto
+    if which == "name" then auto = e.auto_generate_name else auto = e.auto_generate_nameplate end
+    if e.custom then
+        if auto ~= false then return "make", exists and "unused" or nil end
+        if exists and not bad then return "load" end
+        if exists then return "make", tostring(bad) end
+        return "make", "missing"
+    end
     if exists then return "load" end
-    local auto = (which == "name") and e.auto_generate_name or e.auto_generate_nameplate
     return auto and "make" or "none"
 end
 
@@ -130,6 +158,123 @@ end
 -- the text of each picture: the name and the plate in capitals, as the game's
 function H.TextOf(e, which)
     return string.upper(tostring(which == "name" and (e.char_name or e.title) or (e.char_nameplate or e.char_name or e.title)))
+end
+
+-- 1.0.0-beta1b [RS2.10] (gsa1_100_skins.md, its privacy line and section 5): the owner's logs are kept in the project, so a Mod Loader mod's own words (its mod.ini Name, its Author on the plate)
+-- reach the screen only. Whether the text of a custom skin's name or plate comes from the mod (feat/sh_skinsini.lua I.Merge's key_source "mod"; a plate by default is the name, so a name from the
+-- mod makes the plate the mod's too), not from a skin.ini line or G-SA1's default (the folder's name)
+function H.FromMod(e, which)
+    local src = type(e) == "table" and e.custom and e.key_source
+    if type(src) ~= "table" then return false end
+    if which == "name" then return src.char_name == "mod" end
+    if src.char_nameplate == "mod" then return true end
+    return src.char_nameplate ~= "skin.ini" and src.char_name == "mod"
+end
+-- a skin's name in a log line: a custom skin whose name comes from a mod by its folder's name, every other skin by its title
+function H.LogName(e)
+    if type(e) ~= "table" then return "?" end
+    if H.FromMod(e, "name") then return tostring(e.folder_name or e.id or "?") end
+    return tostring(e.title or e.id or "?")
+end
+-- a picture's text in a log line: "TEXT" (quoted), or for a mod's own words where they come from and their length only
+function H.LogText(e, which, text)
+    text = tostring(text or "")
+    if H.FromMod(e, which) then
+        if which == "name" then return string.format("name from mod.ini (%d bytes)", #text) end
+        if e.key_source.char_nameplate == "mod" then return string.format("plate from the mod's Author (%d bytes)", #text) end
+        return string.format("plate from mod.ini's Name (%d bytes)", #text)
+    end
+    return "\"" .. text .. "\""
+end
+-- a picture's place inside its skin's folder for a log line ("HUD/name.png"); a path outside it: its file's name
+function H.Rel(e, path)
+    path = tostring(path or "")
+    local K = GSA1.Skins
+    local dir = (K and K.Folder and type(e) == "table" and e.id and e.base) and (K.Folder(e) .. "/") or nil
+    if dir and string.lower(string.sub(path, 1, #dir)) == string.lower(dir) then return string.sub(path, #dir + 1) end
+    return H.Base(path) or path
+end
+-- ANSWER 36's line for a custom skin's picture (kind "skins"; why: H.Wants' "unused", "missing", or why the picture cannot be used), never a value of the file or a mod's word. "(on the Mods page)":
+-- the effective auto_generate_* is not the file's word (the file's default is true)
+function H.Line36(e, which, why, rel)
+    local key = which == "name" and "auto_generate_name" or "auto_generate_nameplate"
+    local what = which == "name" and "name" or "nameplate"
+    rel = tostring(rel or (which == "name" and "HUD/name.png" or "HUD/nameplate.png"))
+    local by = ""
+    if type(e) == "table" then
+        local word = e["ini_" .. key]
+        if word == nil then word = true end
+        if e[key] ~= nil and e[key] ~= word then by = " (on the Mods page)" end
+    end
+    if why == "unused" then
+        return string.format("%s: %s is there but %s is true%s: the made %s is shown (set %s=false in skin.ini, or \"Your own picture\" on the Mods page, to show yours)", H.LogName(e), rel, key,
+            by, what, key)
+    elseif why == "missing" then
+        return string.format("%s: %s is false%s but %s is not there: the made %s is shown instead", H.LogName(e), key, by, rel, what)
+    elseif why == "noplace" then
+        -- (repair: no place G-SA1 reads inside the skin's folder; the place is named by its key, never by what the file says)
+        local lk = which == "name" and "name_tex_location" or "nameplate_tex_location"
+        return string.format("%s: %s is false%s but the place %s gives is not one G-SA1 reads inside the skin's folder: the made %s is shown instead", H.LogName(e), key, by, lk, what)
+    end
+    why = tostring(why)
+    -- (a reason that reads after the file's name, "is 8192 x 64 (the most is 4096 a side)", "does not load as a picture", follows it; any other is put in brackets)
+    if string.match(why, "^is ") or string.match(why, "^does ") or string.match(why, "^cannot ") or string.match(why, "^has ") then
+        return string.format("%s: %s is false%s but %s %s: the made %s is shown instead", H.LogName(e), key, by, rel, why, what)
+    end
+    return string.format("%s: %s is false%s but %s cannot be used (%s): the made %s is shown instead", H.LogName(e), key, by, rel, why, what)
+end
+
+-- SELF-CHECK 10 ([RS2.20]; a custom skin's own picture, the first real-path proof of the copy): after the copy into its atlas box, texels of the box on a 4 x 2 grid are read back and compared with
+-- the file's own (IMaterial:GetColor). The copy is filtered and the engine may put a texel's centre half a texel off, so a texel of the box reads "as the file has it" when each channel is within
+-- H.CHECK_TOL of the lowest and highest of the file's texels round its place; where one of those is clear (alpha below 8) only the alpha is compared (a clear texel's colour is the file's own)
+H.OWN_GRID = { 4, 2 }
+H.OWN_WINDOW = 8              -- the file's texels on a side of one sample's window, at most
+-- the samples of a box of L.w x L.h px over a file of fw x fh: { { x, y (the box's px), x0, x1, y0, y1 (the file's texels, inclusive) }, ... } | nil (no size)
+function H.OwnSamples(L, fw, fh)
+    fw, fh = tonumber(fw), tonumber(fh)
+    if not (type(L) == "table" and L.w and L.h and fw and fh and fw >= 1 and fh >= 1) then return nil end
+    local function span(c, n, size)
+        local k = size / n
+        local u = (c + 0.5) * k - 0.5
+        local d = 0.5 * math.max(1, k) + 0.5
+        local a, b = math.max(0, math.floor(u - d)), math.min(size - 1, math.ceil(u + d))
+        if b - a + 1 > H.OWN_WINDOW then
+            a = math.max(0, math.floor(u + 0.5) - math.floor(H.OWN_WINDOW / 2))
+            b = math.min(size - 1, a + H.OWN_WINDOW - 1)
+        end
+        return a, b
+    end
+    local out = {}
+    for j = 0, H.OWN_GRID[2] - 1 do
+        for i = 0, H.OWN_GRID[1] - 1 do
+            local x = math.floor((i + 0.5) / H.OWN_GRID[1] * L.w)
+            local y = math.floor((j + 0.5) / H.OWN_GRID[2] * L.h)
+            local x0, x1 = span(x, L.w, fw)
+            local y0, y1 = span(y, L.h, fh)
+            out[#out + 1] = { x = x, y = y, x0 = x0, x1 = x1, y0 = y0, y1 = y1 }
+        end
+    end
+    return out
+end
+-- got = { r, g, b, a } as read back, cols = the file's texels of its window ({ r, g, b, a } each) -> ok, alpha_only
+function H.OwnTexelOk(got, cols)
+    if type(got) ~= "table" or type(cols) ~= "table" or #cols == 0 then return false, false end
+    local tol = H.CHECK_TOL
+    local lo, hi = { 255, 255, 255, 255 }, { 0, 0, 0, 0 }
+    local clear = false
+    for _, c in ipairs(cols) do
+        for k = 1, 4 do
+            local v = tonumber(c[k]) or (k == 4 and 255 or 0)
+            if v < lo[k] then lo[k] = v end
+            if v > hi[k] then hi[k] = v end
+        end
+        if (tonumber(c[4]) or 255) < 8 then clear = true end
+    end
+    for k = clear and 4 or 1, 4 do
+        local v = tonumber(got[k])
+        if not v or v < lo[k] - tol or v > hi[k] + tol then return false, clear end
+    end
+    return true, clear
 end
 
 -- THE NAMES FIX after 1.0.0-beta1a (sadc/build/research/b1a2: the owner, "The pulsating names appear for a second and then turn into black squares"). Beta 1a made each name and plate in a whole render

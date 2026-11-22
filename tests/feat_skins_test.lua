@@ -272,6 +272,12 @@ do
     local ct = K.CheckText(mecha, true)
     check(ct and string.find(ct, "self-check: Mecha Sonic: keep his feet on the floor on; jog pace when running fast 1.00 x Sonic's own fastest jog (4.0 jog cycles a second)", 1, true) ~= nil
         and K.CheckText(metal, true) == nil, "T1 1.0.0-beta1a: the self-check line: %s", tostring(ct))
+    -- (1.0.0-beta1b2, gsa1_100_jitter.md 9) with a module that smooths the plant (it names SKIN_ANIM_PLANT_FLOOR) the line says "on (smooth)"; without, "on" as above
+    sup.SKIN_ANIM_PLANT_FLOOR = 0x2000000
+    local cts = K.CheckText(mecha, true)
+    sup.SKIN_ANIM_PLANT_FLOOR = nil
+    check(cts and string.find(cts, "self-check: Mecha Sonic: keep his feet on the floor on (smooth); jog pace when running fast 1.00", 1, true) ~= nil,
+        "T1 1.0.0-beta1b2: the self-check line with the smoothed plant: %s", tostring(cts))
     check(v[2] == 12 and v[4] == 13 and walk_t == 15, "T1 Metal as 0.9.9g: fly 0 gives GLOW + TRAIL (%s), fly 1 FLY + GLOW + TRAIL (%s), with the walk too (%s)", tostring(v[2]), tostring(v[4]), tostring(walk_t))
 end
 -- the data never carries the game: numbers and names

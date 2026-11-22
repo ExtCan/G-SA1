@@ -386,6 +386,7 @@ function H.Paint()
         -- a texture of an archive libsa1 does not load: nothing (a white box is not the game's)
         if count > 0 and band(flags, DRAW_NO_TEXTURE) == 0 then
             local mat, mode, pending = H.Material(C.kind, D[k + 4], D[k + 5], flags, sharp)
+            local alt = H.LifeFilter and H.LifeFilter(C, D[k + 10], D[k + 4], D[k + 5], flags, sharp) if alt then mat = alt end   -- 1.0.0-beta1b H2: a skin's own life icon (feat/cl_skinsfile.lua)
             if not mat then
                 if pending then waiting = waiting + 1 end
             else

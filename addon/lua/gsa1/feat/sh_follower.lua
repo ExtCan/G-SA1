@@ -53,7 +53,8 @@ end
 function Fo.SkinDef(name)
     if type(name) ~= "string" or name == "" then return nil end
     local c = GSA1.CharacterByName and GSA1.CharacterByName(name)
-    if c and c.form == "skin" and Fo.KINDS[c.kind] and not (GSA1.Skins and GSA1.Skins.Of and not GSA1.Skins.Of(c)) then return c end
+    if c and c.form == "skin" and Fo.KINDS[c.kind] and not (GSA1.Skins and GSA1.Skins.Of and not GSA1.Skins.Of(c))
+        and not (GSA1.Skins.Usable and not GSA1.Skins.Usable(GSA1.Skins.Of(c))) then return c end   -- (1.0.0-beta1b: a custom skin refused, waiting or off is none)
     return nil
 end
 function Fo.SkinDefs()
