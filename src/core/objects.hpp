@@ -64,6 +64,16 @@ const float kMaxSpacing = 4000.0f;      // ... to 1000 SA1 units (libsa1's limit
 const float kMaxCoord = 65536.0f;       // HU: positions
 const uint32_t kShapeLine = 0, kShapeCircle = 1;
 
+// 1.0.0-beta2 (feature "objects" 4, libsa1's SA1_API_SET_CATALOGUE; sadc docs/research/gsa1_100_set.md 11.3): the SET
+// catalogue's types 5 .. kMaxType go through one generic path (make_records): position, rotation, params as the game reads
+// them, the raw rotation words with their flags, the characters' mask; a type whose params are a point (libsa1's
+// SA1_SCL_POINT: the rockets' target) gets them RELATIVE to the entity, and the record carries pos + p (so an entity moved
+// by the Physics Gun moves its target, through the ordinary update). libsa1 checks every per-type bound (its param_min /
+// param_max / raw_max): the module only refuses what is never a record (an unknown type, numbers that are not finite).
+const uint32_t kMaxType = 64;           // the largest SET type the module passes on (libsa1's catalogue: 28 in 1.0)
+const uint32_t kKindsAll = 0x1FFu;      // SA1_CHAR_MASK_ALL: the nine kinds (0 = all as well)
+const uint32_t kWordX = 0x1u, kWordY = 0x2u, kWordZ = 0x4u;   // = SA1_SET_REC_RAW_X / _Y / _Z
+
 // an object as the host describes it (the flat arguments of gsa1.SetAdd)
 struct Desc {
     uint32_t type = 0;                  // SA1_OBJTYPE_*
@@ -71,7 +81,13 @@ struct Desc {
     float ang[3] = {0.0f, 0.0f, 0.0f};  // degrees: the entity's pitch, yaw, roll
     // RING: unused. O_GRING: ring count, spacing (line) / radius (circle) in HU, kShapeLine / kShapeCircle.
     // ITEMBOX: contents 0..8, the item panel's start angle (degrees), 0. ITEMBOX_AIR: contents 0..8, 0, 0.
+    // types 5 ..: the SET entry's scl as the game reads it (SA1 units), or, with scl_point, the target relative to pos (HU)
     float p[3] = {0.0f, 0.0f, 0.0f};
+    // 1.0.0-beta2 (gsa1.SetAdd / SetUpdate's opts = {wx =, wy =, wz =, kinds =})
+    uint32_t words_set = 0;             // kWordX | kWordY | kWordZ: which words are given
+    uint16_t words[3] = {0, 0, 0};      // the raw rotation words (ang.x, ang.y, ang.z as the game reads them)
+    uint32_t kinds = 0;                 // 1u << SA1_CHAR_* per kind whose worlds run it; 0 = all
+    bool scl_point = false;             // p is a point relative to pos (the binding asks libsa1: SA1_SCL_POINT)
 };
 
 // a Ring circle of `count` rings (1..kCircleMax) as game records: n rings per record (the largest of 7..1 that divides

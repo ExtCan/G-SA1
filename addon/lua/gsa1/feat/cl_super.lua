@@ -229,6 +229,37 @@ function S.IsSuper(C)
     return C ~= nil and C.superForm == true
 end
 
+-- 1.0.0-beta2 (beta 1c's part; sadc build/research/plan100b2/1c D-1c-7, gsa1_100_skins.md 3.12.5): whether a character never turns Super. cl_character.lua marks the "?" and every skin
+-- C.noSuper (0.9.9f) and is not edited this round, so this file asks here: a custom skin whose create extras carried SA1_CREATE_SUPER_CAPABLE (S.Extras below: it has its own Super
+-- Sonic body) is a General world that turns Super; the "?", Metal Sonic, Mecha Sonic and a custom skin without them stay as C.noSuper says
+function S.NoSuper(C)
+    if not C or not C.noSuper then return false end
+    if C.question then return true end
+    local e, ex = C.skin, C.extras
+    if type(e) == "table" and e.custom and type(ex) == "table" and band(tonumber(ex.create_flags) or 0, S.Const("CREATE_SUPER_CAPABLE")) ~= 0 then return false end
+    return true
+end
+
+-- a custom skin's create extras when it turns Super (3.12.2, D-1c-3): the transform branch of S.ExtrasFor for kind 0 exactly as G-SA1's own transforming Sonic gets it (the General
+-- form, the same super flags and Super options), plus SA1_CREATE_SKIN and the skin's flat table. nil: the skin's own extras (feat/cl_skins.lua's seam, beta 1b2's world)
+function S.SkinExtras(e, kind, how, old)
+    local K, Fs = GSA1.Skins, GSA1.SkinsFile
+    if not (K and K.TurnsSuper and K.DescOf and Fs and Fs.SuperWanted) then return nil end
+    if kind ~= S.KIND_SONIC or not have_general() or not Fs.SuperWanted(e) then return nil end
+    local cs = tonumber(gsa1.SUPER.CREATE_SKIN)
+    if not cs then return nil end
+    local desc = K.DescOf(e)                      -- (its first use: the skin read and handed to libsa1 once, so its report names its Super Sonic body)
+    if not K.TurnsSuper(e) then return nil end
+    local inf = S.Info()
+    local was = nil
+    if how == "re-created" and type(old) == "table" then was = { super = old.superForm == true, reverted = false } end
+    local ex = S.ExtrasFor(S.KIND_SONIC, how, S.Options(), inf ~= nil and inf.forms == true, nil, was, true)
+    if type(ex) ~= "table" or band(tonumber(ex.create_flags) or 0, S.Const("CREATE_SUPER_CAPABLE")) == 0 then return nil end
+    ex.create_flags = bor(ex.create_flags, cs)
+    ex.skin = desc
+    return ex
+end
+
 -- which Super Sonic a character is ("General", "Vs. Perfect Chaos") or "normal Sonic" (a world that cannot turn Super)
 function S.FormName(C, st)
     if not C then return "?" end
@@ -242,7 +273,13 @@ end
 local prev_extras = GSA1.CreateExtras
 function S.Extras(kind, how, rings, def, old)
     if GSA1.Question and GSA1.Question.IsDef(def) then return nil end     -- 0.9.9: the "?" has its own options (cl_question.lua)
-    if def and def.form == "skin" then return nil end                     -- 0.9.9f: never Super capable: a Sonic world that can transform is a different world (feat/cl_skins.lua)
+    if def and def.form == "skin" then                                    -- 0.9.9f: never Super capable: a Sonic world that can transform is a different world (feat/cl_skins.lua)
+        -- 1.0.0-beta2 (beta 1c's part): a custom skin with its own Super Sonic body is G-SA1's transforming Sonic's world (S.SkinExtras); Metal, Mecha and every other skin as before
+        local K = GSA1.Skins
+        local e = K and K.Of and K.Of(def)
+        if not (type(e) == "table" and e.custom) or not have() then return nil end
+        return S.SkinExtras(e, kind, how, old)
+    end
     if kind ~= S.KIND and kind ~= S.KIND_SONIC then return nil end
     if not have() then return nil end
     local inf = S.Info()
@@ -407,7 +444,7 @@ end
 
 -- only: nil = all, else one of "speed", "aura", "effects", "anims", "lsd", "voice", "idle", "aura_anim"
 function S.ApplyOptions(C, only)
-    if not C or not C.id or C.noSuper or not have_general() then return 0 end
+    if not C or not C.id or S.NoSuper(C) or not have_general() then return 0 end
     if C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC then return 0 end
     local st = S.State(C)
     if not st or not st.capable then return 0 end
@@ -506,8 +543,9 @@ function S.OrderForm(C, act, why, st)
     if not ok then return false, err end
     C.superOrderFrame = FrameNumber()
     C.superOrderAt = SysTime()
-    -- a clip plays only for a real change (not Super yet in the state the order was decided on; review 0.9.3b, 1)
-    if act == "super" and cv.voice:GetInt() >= S.VOICE_CLIP and not (st and st.super) then
+    -- a clip plays only for a real change (not Super yet in the state the order was decided on; review 0.9.3b, 1); 1.0.0-beta2: never for a voiceless custom skin (keys 3.7)
+    local K = GSA1.Skins
+    if act == "super" and cv.voice:GetInt() >= S.VOICE_CLIP and not (st and st.super) and not (C.skin and K and K.Voiceless and K.Voiceless(C.skin)) then
         local vok, verr = S.PlayVoice(cv.voice:GetInt(), C.id)
         if not vok and not S.voiceFailLogged then
             S.voiceFailLogged = true
@@ -529,7 +567,7 @@ function S.Press(C, how)
     C = C or GSA1.Char
     if not C then return false, "no character" end
     if C.question then return false, "the ? is not a Super Sonic" end
-    if C.noSuper then return false, string.format("%s does not turn Super", C.title or "?") end
+    if S.NoSuper(C) then return false, string.format("%s does not turn Super", C.title or "?") end
     local st = S.State(C)
     local need = cv.need:GetInt()
     local act, why = S.KeyAction(st, need, C.death ~= nil)
@@ -577,7 +615,7 @@ concommand.Add("-gsa1_super", function() S.cmdDown = false end)
 
 hook.Add("GSA1PreTick", "gsa1_super", function(C)
     if not C or not have() then return end
-    if (C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC) or C.noSuper then
+    if (C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC) or S.NoSuper(C) then
         S.keyDown = false          -- other characters: the key is not theirs (the command still answers)
         return
     end
@@ -596,7 +634,7 @@ function S.ActionBit()
     return tonumber(gsa1 and gsa1.BUTTON_ACTION) or 2
 end
 function S.Filter(C, buttons)
-    if not C or C.noSuper or (C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC) or not have() then return buttons end
+    if not C or S.NoSuper(C) or (C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC) or not have() then return buttons end
     local g = C.gesture
     if not g then
         g = { held = false, masked = false, jumpUsed = false }
@@ -677,7 +715,7 @@ function S.OnForm(C, st)
 end
 
 hook.Add("GSA1PostTick", "gsa1_super", function(C, state, dt)
-    if not C or C.noSuper or not have() then return end
+    if not C or S.NoSuper(C) or not have() then return end
     if C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC then return end
     local st = S.State(C)
     if not st then return end
@@ -691,7 +729,7 @@ end)
 -- apply at once, the log. Review RC1: the form of a re-created character was decided by its create extras (S.ExtrasFor:
 -- SA1_SUPER_START / SA1_SUPER_START_NORMAL), so nothing is ordered here; the count of transformations goes over to it.
 hook.Add("GSA1CharacterCreated", "gsa1_super", function(C, how, old)
-    if not C or C.noSuper then return end
+    if not C or S.NoSuper(C) then return end
     S.ApplyWarm(C.kind, C)
     if not have() or (C.kind ~= S.KIND and C.kind ~= S.KIND_SONIC) then return end
     C.superForm = false
@@ -747,9 +785,11 @@ local function option_changed(name, which)
         log("%s = %s", name, tostring(new))
         local C = GSA1.Char
         if not C then return end
-        local mine = (which == "vspc" and C.kind == S.KIND and not C.noSuper) or (which == "general" and C.kind == S.KIND_SONIC and not C.noSuper and
+        local mine = (which == "vspc" and C.kind == S.KIND and not S.NoSuper(C)) or (which == "general" and C.kind == S.KIND_SONIC and not S.NoSuper(C) and
             (C.superGeneral or S.IsGeneralDef(C.def))) or (which == "sonic" and C.kind == S.KIND_SONIC and
             not S.IsGeneralDef(C.def))
+            -- 1.0.0-beta2 (beta 1c's part): "Custom skins can turn Super Sonic" re-makes a custom wearer where it stands
+            or (which == "skin" and C.kind == S.KIND_SONIC and type(C.skin) == "table" and C.skin.custom == true)
         if mine then
             recreate_at = SysTime() + S.RECREATE_DELAY
             recreate_why = "Super Sonic's options changed (" .. name .. ")"
@@ -764,6 +804,7 @@ cvars.AddChangeCallback("gsa1_super_general_drain", option_changed("gsa1_super_g
 cvars.AddChangeCallback("gsa1_super_general_keep", option_changed("gsa1_super_general_keep", "general"), "gsa1_super")
 cvars.AddChangeCallback("gsa1_super_general_water", option_changed("gsa1_super_general_water", "general"), "gsa1_super")
 cvars.AddChangeCallback("gsa1_super_transform", option_changed("gsa1_super_transform", "sonic"), "gsa1_super")
+cvars.AddChangeCallback("gsa1_skins_super", option_changed("gsa1_skins_super", "skin"), "gsa1_super")      -- (1.0.0-beta2: feat/cl_skinsfile.lua's row)
 local AT_ONCE = { gsa1_super_general_speed = "speed", gsa1_super_general_aura = "aura",
                   gsa1_super_general_effects = "effects", gsa1_super_voice = "voice", gsa1_super_idle_by_form = "idle",
                   gsa1_super_aura_anim = "aura_anim",
@@ -942,7 +983,7 @@ end
 
 -- the music number the character should have now (nil: none)
 function S.MusicWanted(C)
-    if not C or C.noSuper or not C.superForm or not GSA1.cv.sound:GetBool() then return nil end
+    if not C or S.NoSuper(C) or not C.superForm or not GSA1.cv.sound:GetBool() then return nil end
     return S.MusicNumber(cv.music:GetInt(), cv.track:GetInt())
 end
 
@@ -1120,7 +1161,14 @@ function S.StatusLines()
         S.WhooshText(inf))
     local C = GSA1.Char
     local need = cv.need:GetInt()
-    if C and (C.kind == S.KIND or C.kind == S.KIND_SONIC) and not C.noSuper then
+    -- 1.0.0-beta2 (beta 1c's part; gsa1_100_skins.md 3.12.5): a custom skin's own line, by its files and the settings (feat/cl_skinsfile.lua F.SuperWords)
+    local Fs = GSA1.SkinsFile
+    if C and type(C.skin) == "table" and C.skin.custom and Fs and Fs.SuperWords then
+        local w = Fs.SuperWords(C.skin)
+        if S.NoSuper(C) and Fs.SuperWanted and Fs.SuperWanted(C.skin) and Fs.SuperBody(C.skin) == true then w = w .. " once it is made again (spawn it again)" end
+        out[#out + 1] = string.format("%s %s", C.title or "?", w)
+    end
+    if C and (C.kind == S.KIND or C.kind == S.KIND_SONIC) and not S.NoSuper(C) then
         local st = S.State(C)
         if st then
             local rings = tonumber(st.rings) or 0
@@ -1138,8 +1186,10 @@ function S.StatusLines()
                     (cv.general_lsd_gold:GetBool() and have_polish()) and "on" or "off")
             end
         end
+    elseif C and type(C.skin) == "table" and C.skin.custom and Fs and Fs.SuperWords then
+        -- (its line is above)
     elseif C then
-        out[#out + 1] = C.noSuper and (C.question and "? is a character of its own, not one of these two: nothing on this page applies to it (its options are on the Character page)" or string.format("%s is Sonic's world with another model: he does not turn Super (his options are on the Character page)", C.title or "?"))
+        out[#out + 1] = S.NoSuper(C) and (C.question and "? is a character of its own, not one of these two: nothing on this page applies to it (its options are on the Character page)" or string.format("%s is Sonic's world with another model: he does not turn Super (his options are on the Character page)", C.title or "?"))
             or string.format("%s cannot turn Super (only Sonic)", C.title or "?")
     else
         out[#out + 1] = "no character"
@@ -1263,6 +1313,8 @@ function S.BuildPage(panel)
     panel:CheckBox("Super transformation", "gsa1_super_transform")
     panel:ControlHelp("Sonic with enough rings turns Super in a jump - keeping his speed - into the General Gameplay form, "
         .. "and back again. Changing it re-creates Sonic where he stands.")
+    panel:ControlHelp("A custom skin with its own Super Sonic files turns Super the same way, as its own Super form; one without them "
+        .. "never does (Q menu > Options > G-SA1 > Mods: \"Custom skins can turn Super Sonic\"). Metal Sonic and Mecha Sonic never turn Super.")
     panel:NumSlider("Rings needed", "gsa1_super_transform_rings", 1, 99, 0)
     panel:CheckBox("Jump, then the action button in the air", "gsa1_super_gesture")
     panel:ControlHelp("The action (spin dash) button pressed in the air turns him Super instead of Sonic's air action; "

@@ -271,6 +271,11 @@ do
     steady(70, 780)
 
     -- F4: the views that draw the character (cl_render.lua is not loaded here: a stand-in DrawCharacter)
+    -- C3 (1.0.0-beta2): the views line cuts its "called from" chain at 120 characters (cl_log.lua), and lua_host names
+    -- this file's chunk by its whole path, so from a long path (a verifier's or the final check's scratch tree) the main
+    -- chunk's entry fell past the cut. The draws are made through a small function in a chunk named after this file
+    -- ("@log_test.lua"), the first caller in the chain at any path length; the check matches that name.
+    local f4_draw = host_load("return function(C, pass)\n    GSA1.DrawCharacter(C, pass)\nend\n", "@log_test.lua")()
     local calls6 = 0
     GSA1.DrawCharacter = function(C, pass) calls6 = calls6 + 1 end
     think(1 / 60)
@@ -282,11 +287,11 @@ do
         -- the water reflection first (a render target, its own origin), then the screen; two blended passes
         M.render_target = { GetName = function() return "_rt_WaterReflection" end }
         M.view_setup = { origin = Vector(1, 2, 3) }
-        GSA1.DrawCharacter(C6, 0)
+        f4_draw(C6, 0)
         M.render_target, M.view_setup = nil, nil
-        GSA1.DrawCharacter(C6, 0)
-        GSA1.DrawCharacter(C6, 1)
-        GSA1.DrawCharacter(C6, 1)
+        f4_draw(C6, 0)
+        f4_draw(C6, 1)
+        f4_draw(C6, 1)
     end
     think(1 / 60)
     GSA1.LogFlush()
@@ -296,7 +301,8 @@ do
     check(string.find(log6, "perf [^\n]*; the character drawn in 2%.00 opaque / 2%.00 blended views per frame %(at most "
         .. "2 / 2%)") ~= nil, "F4: the perf line gives the views per frame")
     check(count("views +the character was drawn in", log6) == 1 and string.find(log6, "views +the character was drawn in 2 opaque and 2 blended "
-        .. "views in one frame: opaque pass, origin %(1 2 3%), target _rt_WaterReflection, called from [^;]*main chunk") ~= nil
+        .. "views in one frame: opaque pass, origin %(1 2 3%), target _rt_WaterReflection, called from log_test%.lua:%d+: "
+        .. "in [^;]*f4_draw") ~= nil
         and string.find(log6, "; opaque pass, origin %?, target the screen", 1, false) ~= nil,
         "F4: one views line per session describes each view (origin, render target, the Lua caller)")
     GSA1.DrawCharacter = nil

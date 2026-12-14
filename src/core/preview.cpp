@@ -160,6 +160,19 @@ sa1_status Previews::add(sa1_context *ctx, const Desc &d, uint32_t &id, std::str
     std::memcpy(pd.params, d.params, sizeof pd.params);
     pd.state = d.state;
     pd.user_bits = d.user_bits;
+#if defined(SA1_API_SET_CATALOGUE)
+    // 1.0.0-beta2: the raw words (set 11.2 rule 5)
+    pd.flags = d.words_set & (SA1_SET_REC_RAW_X | SA1_SET_REC_RAW_Y | SA1_SET_REC_RAW_Z);
+    for (int k = 0; k < 3; k++) {
+        pd.raw_ang[k] = (pd.flags & (1u << k)) ? d.words[k] : (uint16_t)0;
+    }
+#else
+    if (d.words_set != 0) {
+        err = "this libsa1 has no raw rotation words in a preview (SA1_API_SET_CATALOGUE)";
+        st_.last_error = err;
+        return SA1_ERR_UNSUPPORTED;
+    }
+#endif
     uint32_t lid = 0;
     sa1_status st = sa1_preview_add(ctx, &pd, &lid);
     if (st != SA1_OK || lid == 0) {

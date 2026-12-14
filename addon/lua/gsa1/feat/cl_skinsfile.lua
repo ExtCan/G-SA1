@@ -5,8 +5,11 @@
 -- (GSA1.Hud.LifeFilter), the rows of the Mods page (feat/cl_modspage.lua: Q menu > Options > G-SA1 > Mods), the log and self-check lines (kind "skins"), the console extras.
 -- What it never does: write any file (answer 36: no skin.ini, nothing in a skin folder: there is no file.Write here at all), open a program file (every read goes through I.Open, [RS2.15]), name
 -- a mod's own text in the log ([RS2.10]: a skin named by its mod.ini is named by its folder), or let one folder's error stop another ([RS2.13]: each folder's step in its own pcall, an error
--- never retried that session). BETA 1B (the owner's answer 42, "2 builds"): a custom skin is never Super capable and draws its plain parts only; Super Sonic, the upgrade pieces, the aura file and
--- the quill sway on a custom skin come in beta 1c (K.TurnsSuper is false; the Mods page and the log say so).
+-- never retried that session). 1.0.0-BETA2 (beta 1c's part: sadc build/research/plan100b2/1c section 4.4; gsa1_100_skins.md 3.12, 3.15; the owner's answers 35, 37-39 and 52): a custom skin
+-- with its own Super Sonic body turns Super the way Sonic does (K.TurnsSuper; feat/cl_super.lua asks it), one without never does (answer 39); its upgrade pieces as its skin.ini says
+-- (gsa1_skins_upgrades lowers it), its own aura model in the game's three passes (gsa1_skins_aura), the quill sway only when ticked (gsa1_skins_quills, off by default: answer 38; or a skin's
+-- own Quills row); skin.ini super_glow, the glow while Super (answer 52). Each needs the module's feature skin_file 2 (libsa1's SA1_API_SKIN_SUPER): without it the rows are greyed and nothing
+-- of them is sent, as in beta 1b2.
 GSA1 = GSA1 or {}
 local K, I = GSA1.Skins, GSA1.SkinsIni
 if not (K and I) then error("gsa1/feat/sh_skins.lua and sh_skinsini.lua did not load: the custom skins need them") end
@@ -16,7 +19,7 @@ local P = GSA1.ModsPage           -- feat/cl_modspage.lua (loads before this fil
 
 local sformat, slower = string.format, string.lower
 local ROOT = "gsa1/skins"
-F.BETA1C = "Super Sonic and upgrades on custom skins: beta 1c"
+F.NEEDS_B2 = "needs the 1.0.0-beta2 module"      -- (1.0.0-beta2: the greyed rows' words while the module's skin_file is below 2)
 F.PENDING_MOD = "a Mod Loader mod: read when the Mod Loader reader has loaded"
 
 local function log(fmt, ...)
@@ -41,6 +44,13 @@ cv.rims = GSA1.ConVar("gsa1_skins_rims", 1, "G-SA1: custom skins: hold a limb's 
 cv.colors = GSA1.ConVar("gsa1_skins_colors", 1, "G-SA1: custom skins use their own glow and trail colours (skin.ini glow_color, trail_color); 0: the game's blue", 0, 1)
 cv.voice = GSA1.ConVar("gsa1_skins_voice", 1, "G-SA1: custom skins follow their skin.ini voice setting; 0: every custom skin speaks with Sonic's voice", 0, 1)
 cv.life = GSA1.ConVar("gsa1_skins_life_icon", 1, "G-SA1: skins use their own life icon in the HUD (a skin.ini's use_life_icon, or a Mod Loader mod's icon); 0: always the game's", 0, 1)
+-- 1.0.0-beta2 (beta 1c's part; sadc build/research/plan100b2/1c section 10; the owner's answers 35, 37-39): Super Sonic, the upgrade pieces, the Light Speed glow and the quills
+cv.super = GSA1.ConVar("gsa1_skins_super", 1, "G-SA1: a custom skin with its own Super Sonic files turns Super the way Sonic does (the Super Sonic page's rings, jump and key); "
+    .. "0: no custom skin turns Super (a skin without Super Sonic files never does)", 0, 1)
+cv.upgrades = GSA1.ConVar("gsa1_skins_upgrades", 0, "G-SA1: upgrade models on custom skins: 0 as each skin says (its own pieces, and the game's where they fit), 1 only a skin's own pieces, "
+    .. "2 none", 0, 2)
+cv.aura = GSA1.ConVar("gsa1_skins_aura", 0, "G-SA1: a custom skin's Light Speed glow: 0 its own aura model when it has one (else a glow in its shape), 1 always a glow in the skin's shape", 0, 1)
+cv.quills = GSA1.ConVar("gsa1_skins_quills", 0, "G-SA1: custom skins' quills sway like Sonic's (the game's own quill step on the skin's head); 0: they stay still (the default)", 0, 1)
 
 -- the state ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 F.found = F.found or {}           -- the skin folders, in the scan's order: { folder, folder_name, char_folder, kind, status, why, entry }
@@ -160,6 +170,71 @@ function F.AnyStitched()
 end
 function F.VoiceFollows(e) return own(e, "voice", cv.voice:GetInt()) ~= 0 end
 function F.LifeOn(e) return own(e, "life", cv.life:GetInt()) ~= 0 end
+
+-- 1.0.0-beta2 (beta 1c's part, plan100b2/1c D-1c-8): the module draws a custom skin's Super body, upgrade pieces, aura file and quills (its feature skin_file 2, libsa1's
+-- SA1_API_SKIN_SUPER). Without it every new row is greyed and nothing of them is sent (beta 1b2's bytes)
+function F.Has1c()
+    local ft = gsa1 and gsa1.FEATURES
+    return type(ft) == "table" and (tonumber(ft.skin_file) or 0) >= 2
+end
+-- the upgrade models (gsa1_skins_upgrades): 0 as each skin says, 1 only its own pieces, 2 none; a value outside 0 .. 2 is the default's
+function F.Upgrades()
+    local v = cv.upgrades:GetInt()
+    if v ~= 0 and v ~= 1 and v ~= 2 then return 0 end
+    return v
+end
+-- the Light Speed glow (gsa1_skins_aura 1): always a glow in the skin's shape (D6's shells), even with an aura model of its own
+function F.AuraShells() return cv.aura:GetInt() == 1 end
+-- the quills (D17; the owner's answer 38: off by default): the skin's own row (-1 as every custom skin, 1 sway, 0 still) over the global box
+function F.QuillsOn(e) return own(e, "quills", cv.quills:GetInt()) == 1 end
+
+-- SUPER SONIC ON A CUSTOM SKIN (gsa1_100_skins.md 3.12.2; plan100b2/1c D-1c-1, D-1c-3; the owner's answer 39: no Super Sonic files, no transformation)
+-- whether libsa1's report names a Super Sonic body: true | false (it was checked and has none) | nil (not checked yet)
+function F.SuperBody(e)
+    local rep = type(e) == "table" and e.report
+    if type(rep) ~= "table" then return nil end
+    if (tonumber(rep.super_parts) or 0) > 0 then return true end
+    for _, f in ipairs(type(rep.files) == "table" and rep.files or {}) do
+        if type(f) == "table" and f.role == "super_body" then return true end
+    end
+    return false
+end
+-- the entry's super table from its report (3.12.5): { body, ball, told_body, told_ball, rise = { body, super } } (ball nil: the game's own golden Super ball), or false
+function F.SuperOf(rep)
+    if type(rep) ~= "table" then return false end
+    local s = { rise = {} }
+    for _, f in ipairs(type(rep.files) == "table" and rep.files or {}) do
+        if type(f) == "table" then
+            if f.role == "super_body" and not s.body then s.body, s.told_body, s.rise.super = tostring(f.name), f.told, tonumber(f.head_rise) end
+            if f.role == "super_ball" and not s.ball then s.ball, s.told_ball = tostring(f.name), f.told end
+            if f.role == "body" and not s.rise.body then s.rise.body = tonumber(f.head_rise) end
+        end
+    end
+    if not s.body then return false end
+    return s
+end
+-- why a custom skin does not turn Super now by the settings and the module alone (nil: none of them stops it; its files decide)
+function F.SuperBlock(e)
+    if not (type(e) == "table" and e.custom) then return "not a custom skin" end
+    if not F.Has1c() then return "this G-SA1 module " .. F.NEEDS_B2 end
+    if not cv.super:GetBool() then return "Options: Mods" end
+    local tr = GetConVar and GetConVar("gsa1_super_transform")
+    if tr and not tr:GetBool() then return "the Super transformation is off: Options: Super Sonic" end
+    local sup = gsa1 and gsa1.SUPER
+    if not (type(sup) == "table" and sup.GENERAL ~= nil and sup.CREATE_SKIN ~= nil) then return "this module has no General form" end
+    return nil
+end
+function F.SuperWanted(e) return F.SuperBlock(e) == nil end
+-- 3.12.2: a custom skin turns Super when its settings and the module allow it and libsa1's report names its Super Sonic body (feat/cl_super.lua S.Extras asks this at every create)
+function K.TurnsSuper(e) return F.SuperWanted(e) and F.SuperBody(e) == true end
+-- the words: the created line, the Super Sonic page's line, self-check 4
+function F.SuperWords(e)
+    if F.SuperBody(e) == false then return "does not turn Super: it has no Super Sonic files" end
+    local b = F.SuperBlock(e)
+    if b then return "does not turn Super (" .. b .. ")" end
+    if F.SuperBody(e) == nil then return "turns Super once its files are checked, if it has Super Sonic files" end
+    return "turns Super with its own Super Sonic body"
+end
 
 -- THE LISTING ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- the files and folders of a DATA folder, each name by the folder-name rule, sorted (lower case, then bytes); bad names counted
@@ -334,6 +409,8 @@ local function skin_cvars(e)
     P.SkinConVar(e, "name", 0, "G-SA1: " .. where .. ": name picture (0 as its skin.ini says, 1 made by G-SA1, 2 your own picture)", 0, 2)
     P.SkinConVar(e, "platepic", 0, "G-SA1: " .. where .. ": nameplate picture (0 as its skin.ini says, 1 made by G-SA1, 2 your own picture)", 0, 2)
     P.SkinConVar(e, "life", -1, "G-SA1: " .. where .. ": life icon (-1 as every custom skin, 1 its own, 0 the game's)", -1, 1)
+    -- 1.0.0-beta2 (plan100b2/1c section 10; the owner's answer 38): the skin's own quills row
+    P.SkinConVar(e, "quills", -1, "G-SA1: " .. where .. ": quills (-1 as every custom skin, 1 sway like Sonic's, 0 still)", -1, 1)
     if e.kind == "modloader" then P.SkinConVar(e, "plate", 0, "G-SA1: " .. where .. ": nameplate text (0 BY and the mod's author, 1 the skin's own name)", 0, 1) end
 end
 
@@ -349,6 +426,7 @@ function F.ApplySettings(e)
     e.auto_generate_name = pic("name", e.ini_auto_generate_name)
     e.auto_generate_nameplate = pic("platepic", e.ini_auto_generate_nameplate)
     e.off = (P and P.SkinValue and P.SkinValue(e, "on", 1) or 1) == 0
+    e.upgrade_model_compatibility = F.UpgradeClass(e)       -- (1.0.0-beta2: gsa1_skins_upgrades lowers the circle's class at once)
     if e.kind == "modloader" and e.fields then
         local plate_by_name = (P and P.SkinValue and P.SkinValue(e, "plate", 0) or 0) == 1
         if e.key_source and e.key_source.char_nameplate ~= "skin.ini" then
@@ -365,15 +443,35 @@ function F.ApplySettings(e)
 end
 
 -- the upgrade circle's class (keys 5, 3.9.4): what libsa1's report says the skin draws (the skin.ini's word goes to libsa1 as upgrade_compat and decides there: the owner's answer 37); red
--- while checking. BETA 1B (answer 42): libsa1 draws no upgrade piece on any custom skin (R-U2 is beta 1c's; its report says none), so the circle is red for every custom skin, whatever its
--- skin.ini says; e.ini_upgrades keeps the file's word for the list and the log (r1b-fix-gsa1: r1b-verify-gsa1's fail 8, a skin.ini full / partial showed green / yellow over nothing drawn)
+-- while checking. e.ini_upgrades keeps the file's word for the list and the log (r1b-fix-gsa1: r1b-verify-gsa1's fail 8, a skin.ini full / partial showed green / yellow over nothing drawn).
+-- 1.0.0-beta2 (beta 1c's part, R-U2): libsa1 draws the pieces and its report's upgrades_drawn says with which word; gsa1_skins_upgrades lowers it (1: only the skin's own pieces, so a
+-- "full" counts its own ring and shoes; 2: none). A module before skin_file 2 has its libsa1 report none (beta 1b2's red)
 function F.UpgradeClass(e)
-    local d = e.report and e.report.upgrades_drawn
-    if d == "full" or d == "partial" or d == "none" then return d end
-    return "none"
+    local rep = e.report
+    local d = type(rep) == "table" and rep.upgrades_drawn or nil
+    if d ~= "full" and d ~= "partial" and d ~= "none" then return "none" end
+    if not F.Has1c() then return d end
+    local u = F.Upgrades()
+    if u == 2 then return "none" end
+    if u == 1 and d == "full" then
+        local mine = {}
+        for _, w in ipairs(type(rep.upg_own) == "table" and rep.upg_own or {}) do mine[w] = true end
+        local n = (mine.ring and 1 or 0) + (mine.shoes and 1 or 0)
+        return n == 2 and "full" or (n == 1 and "partial" or "none")
+    end
+    return d
 end
 local CIRCLE = { full = "green", partial = "yellow", none = "red" }
-F.UPGRADE_WORDS = "upgrade pieces on custom skins: beta 1c"
+-- the upgrades' words (the listed line, the Mods page's read-out)
+function F.UpgradeWords(e)
+    if not F.Has1c() then return "this G-SA1 module draws no upgrade piece on a custom skin: it " .. F.NEEDS_B2 end
+    local u = F.Upgrades()
+    if u == 2 then return "no upgrade pieces on custom skins: Options: Mods" end
+    local how = u == 1 and "only its own pieces (Options: Mods)" or "its own pieces, and the game's where they fit"
+    local d = type(e) == "table" and type(e.report) == "table" and e.report.upgrades_drawn or nil
+    if d == nil then return how .. "; checking" end
+    return how .. "; libsa1 draws them as " .. tostring(d)
+end
 
 -- an entry from its folder's step: the merge, the checks, the identity, the fields, the functions (nil, why: refused)
 function F.Finish(e)
@@ -522,7 +620,8 @@ function F.Scan(why)
         local e = row.entry
         local prev = old[e.id]
         if prev and prev.identity == e.identity and prev.folder == e.folder then
-            for _, k in ipairs({ "report", "checked", "checking", "broken", "waiting", "loaded", "said", "items_out" }) do e[k] = prev[k] end
+            for _, k in ipairs({ "report", "checked", "checking", "broken", "waiting", "loaded", "said", "items_out", "super" }) do e[k] = prev[k] end
+            e.upgrade_model_compatibility = F.UpgradeClass(e)
         else
             if prev then n_changed = n_changed + 1 else n_new = n_new + 1 end
             e.checking = true
@@ -563,7 +662,16 @@ function F.Scan(why)
         if row.status == "refused" and row.why ~= F.PENDING_MOD then once("refused_" .. row.folder .. "_" .. tostring(row.why), "%s/%s refused: %s", row.char_folder, row.folder_name, tostring(row.why)) end
     end
     if why ~= "load" then log("looked again (%s): %d new, %d changed, %d gone", tostring(why), n_new, n_changed, n_gone) end
-    if #entries > 0 then once("beta1c", "%s: in this version a custom skin draws its plain parts and never turns Super", F.BETA1C) end
+    if #entries > 0 then
+        -- (1.0.0-beta2: what this module draws on a custom skin, once a session for each answer)
+        if F.Has1c() then
+            once("parts_b2", "custom skins in this version: Super Sonic with its own Super Sonic files, the upgrade pieces as each skin.ini says, its own aura model and the quill sway "
+                .. "(Super %s, upgrades %d, glow %d, quills %d: Q menu > Options > G-SA1 > Mods)", cv.super:GetBool() and "on" or "off", F.Upgrades(), cv.aura:GetInt(), cv.quills:GetInt())
+        else
+            once("parts_b1", "custom skins in this version: the plain parts only: Super Sonic, the upgrade pieces, the aura model and the quill sway on a custom skin need the 1.0.0-beta2 "
+                .. "module (module %s)", tostring(gsa1 and gsa1.VERSION or "?"))
+        end
+    end
     if P and P.Refresh then P.Refresh("the scan") end
     return sformat("%d new, %d changed, %d gone", n_new, n_changed, n_gone)
 end
@@ -662,9 +770,9 @@ function F.LogFound(e)
         local nk = 0
         for _ in pairs(p.given) do nk = nk + 1 end
         local function ga(k) return p.given[k] and "given" or "absent" end
-        log("found %s: skin.ini %d lines, %d keys (voice %s, glow_color %s, trail_color %s), %d lines of plain words, %d unknown keys, %d notes; %d model files, %d bytes; "
-            .. "textures folder: %s", where, p.nlines, nk, ga("voice"), ga("glow_color"), ga("trail_color"), p.prose, p.unknown, #p.notes + p.more_notes, #e.models, e.model_bytes or 0,
-            find_ci(e.names.folders, "textures") and "yes" or "no")
+        log("found %s: skin.ini %d lines, %d keys (voice %s, glow_color %s, trail_color %s, super_glow %s), %d lines of plain words, %d unknown keys, %d notes; %d model files, %d bytes; "
+            .. "textures folder: %s", where, p.nlines, nk, ga("voice"), ga("glow_color"), ga("trail_color"), ga("super_glow"), p.prose, p.unknown, #p.notes + p.more_notes, #e.models,
+            e.model_bytes or 0, find_ci(e.names.folders, "textures") and "yes" or "no")
         for i, n in ipairs(p.notes) do
             if i > 8 then
                 log("%s: ... and %d more notes (Q menu > Options > G-SA1 > Mods)", where, #p.notes - 8 + p.more_notes)
@@ -686,9 +794,9 @@ function F.LogFound(e)
         for _, v in pairs(e.key_source) do if v == s then c = c + 1 end end
         if c > 0 then srcs[#srcs + 1] = sformat("%d from %s", c, s == "mod" and "the mod" or (s == "default" and "defaults" or s)) end
     end
-    log("%s is %s (console name %s), skin %d/%d of Sonic; %s, colour %s; voice %s; glow %s; trails %s; upgrades %s (%s), the upgrade circle %s (%s); keys %s; identity %s (%s)", where, title,
-        e.id, k, n, plate, tostring(e.char_color), F.VoiceWords(e), F.GlowWords(e), F.TrailWords(e), tostring(e.ini_upgrades),
-        e.key_source.upgrade_model_compatibility == "skin.ini" and "skin.ini" or "found", CIRCLE[e.upgrade_model_compatibility] or "red", F.UPGRADE_WORDS, table.concat(srcs, ", "),
+    log("%s is %s (console name %s), skin %d/%d of Sonic; %s, colour %s; voice %s; glow %s; trails %s; glow while Super %s; upgrades %s (%s), the upgrade circle %s (%s); keys %s; "
+        .. "identity %s (%s)", where, title, e.id, k, n, plate, tostring(e.char_color), F.VoiceWords(e), F.GlowWords(e), F.TrailWords(e), F.SuperGlowWords(e), tostring(e.ini_upgrades),
+        e.key_source.upgrade_model_compatibility == "skin.ini" and "skin.ini" or "found", CIRCLE[e.upgrade_model_compatibility] or "red", F.UpgradeWords(e), table.concat(srcs, ", "),
         string.sub(e.identity, -8), tostring(e.hash_kind))
     if e.trail_nohue then log("%s: trail_color has no hue (a grey): the trails can only change hue, so they stay the game's blue", where) end
 end
@@ -702,6 +810,14 @@ function F.GlowWords(e)
     if not F.Colors(e) then return "the game's (Options)" end
     if e.glow_off then return "none (glow_color=000000)" end
     return "its colour " .. e.glow_color
+end
+-- the owner's answer 52 (rounds plan 14.1bu): skin.ini super_glow, the glow's colour while the skin is Super; absent: the Super form's own glow (gold with the golden Light Speed charge)
+function F.SuperGlowWords(e)
+    if F.Colors(e) and e.glow_off then return "none (glow_color=000000)" end
+    if not F.SuperGlowRgb(e) then return "the Super form's own" end
+    if not F.Has1c() then return "its super_glow " .. e.super_glow .. " (this G-SA1 module " .. F.NEEDS_B2 .. ")" end
+    if not F.Colors(e) then return "the game's (Options)" end
+    return "its super_glow " .. e.super_glow
 end
 function F.TrailWords(e)
     if not e.trail_color then return "the game's" end
@@ -725,7 +841,10 @@ function F.AnimValue(e)
     local colors = F.Colors(e)
     local v = 0
     if not (colors and e.glow_off) then v = v + (sup.SKIN_ANIM_GLOW or 4) end
-    if (e.glow_color == nil or not colors) and sup.SKIN_ANIM_GLOW_GAME then v = v + sup.SKIN_ANIM_GLOW_GAME end
+    -- (1.0.0-beta2, the owner's answer 52: a skin with a super_glow and no glow_color sends no GLOW_GAME while its colours are on, with the module's skin_file 2: GLOW_GAME would
+    -- also hold the Super pair's glow in the passes' own colours (READ libsa1 sa1_skin_file.c sk_glow_state); its normal form keeps the game's colours by its glow_color of 0)
+    local sg_own = colors and e.glow_color == nil and F.Has1c() and F.SuperGlowRgb(e) ~= nil
+    if (e.glow_color == nil or not colors) and not sg_own and sup.SKIN_ANIM_GLOW_GAME then v = v + sup.SKIN_ANIM_GLOW_GAME end
     if e.trail_color and not e.trail_nohue and colors and sup.SKIN_ANIM_TRAIL then v = v + sup.SKIN_ANIM_TRAIL end
     -- the feet (1.0.0-beta1b2): 1 like Sonic's own is libsa1's default (no bit); 2 adds PLANT_FLOOR only when the module names it (an older module's plant is
     -- its own floor rule, so 2 then sends what 1 sends); 0 adds NO_PLANT (16 without the name: beta 1a's number, which every module since has had)
@@ -737,6 +856,15 @@ function F.AnimValue(e)
     if st == 2 and sup.SKIN_ANIM_STITCH_HALF then v = v + sup.SKIN_ANIM_STITCH_HALF end
     -- the limbs' edges (1.0.0-beta1b2): off adds NO_RIMS, only while the stitch is on (NO_STITCH turns everything off) and only when the module names it
     if st ~= 0 and not cv.rims:GetBool() and sup.SKIN_ANIM_NO_RIMS then v = v + sup.SKIN_ANIM_NO_RIMS end
+    -- 1.0.0-beta2 (beta 1c's part; plan100b2/1c 4.4): the upgrade field (gsa1_skins_upgrades 1 or 2 in bits 22-23), D6's shells over an aura model (gsa1_skins_aura 1) and the quill
+    -- sway (the skin's own row, else gsa1_skins_quills: answer 38's positive bit), each only with the module's skin_file 2 and only when it names the bit. SUPER_OWN is never sent
+    -- (answer 39, D-1c-1)
+    if F.Has1c() then
+        local u = F.Upgrades()
+        if u ~= 0 and sup.SKIN_ANIM_UPG_SHIFT and sup.SKIN_ANIM_UPG_MASK then v = v + u * 2 ^ sup.SKIN_ANIM_UPG_SHIFT end
+        if F.AuraShells() and sup.SKIN_ANIM_AURA_SHELLS then v = v + sup.SKIN_ANIM_AURA_SHELLS end
+        if F.QuillsOn(e) and sup.SKIN_ANIM_QUILLS then v = v + sup.SKIN_ANIM_QUILLS end
+    end
     return v
 end
 local STITCH_WORDS = { [0] = "not stitched (Options)", [1] = "stitched like Sonic's welds", [2] = "stitched halfway" }
@@ -759,14 +887,19 @@ function F.RimsWords(e)
     if not cv.rims:GetBool() then return "limb edges not held (Options)" end
     return "limb edges held where the game welds Sonic's"
 end
+-- the upgrade pieces', the glow's and the quills' words (1.0.0-beta2: the created line, the spawn's self-check)
+local UPG_WORDS = { [0] = "upgrade pieces as its skin.ini says", [1] = "only its own upgrade pieces (Options)", [2] = "no upgrade pieces (Options)" }
+function F.PartsWords(e)
+    if not F.Has1c() then return "its plain parts only (upgrade pieces, its aura model and the quill sway: this G-SA1 module " .. F.NEEDS_B2 .. ")" end
+    return sformat("%s; the Light Speed glow %s; the quills %s", UPG_WORDS[F.Upgrades()] or UPG_WORDS[0],
+        F.AuraShells() and "in its shape (Options)" or "from its own aura model when it has one", F.QuillsOn(e) and "sway like Sonic's" or "still")
+end
 -- the created line's words (cl_skins.lua's seam; keys 6.6)
 function F.Describe(e)
     local glow = F.GlowWords(e)
-    return sformat("its own model on Sonic's moves; voice %s; glow %s; trails %s; %s; %s; %s; %s", F.VoiceWords(e), glow, F.TrailWords(e), F.FeetWords(),
-        STITCH_WORDS[F.Stitch(e)] or "stitched", F.RimsWords(e), "never turns Super (beta 1c)")
+    return sformat("its own model on Sonic's moves; voice %s; glow %s; trails %s; %s; %s; %s; %s; %s", F.VoiceWords(e), glow, F.TrailWords(e), F.FeetWords(),
+        STITCH_WORDS[F.Stitch(e)] or "stitched", F.RimsWords(e), F.SuperWords(e), F.PartsWords(e))
 end
--- beta 1b: no custom skin turns Super (gsa1_100_skins.md 3.12 is beta 1c's; libsa1.h SA1_CREATE_SKIN; feat/cl_super.lua)
-function K.TurnsSuper(e) return false end
 
 -- a saved character name (gsa1_character) that names no character now, or a custom skin refused, waiting or turned off: cl_character.lua spawns Sonic with a line, as a locked "?"
 function F.SavedGone(name)
@@ -981,10 +1114,75 @@ function F.ReportLines(e, rep)
     if #roles > 0 then
         log("%s: roles: %s; drawn: %s parts, %s triangles, ball %s triangles", name, table.concat(roles, ", "), tostring(rep.parts), tostring(rep.triangles), tostring(rep.ball_triangles))
     end
+    F.PartsLines(e, rep)
 end
 
+-- 1.0.0-beta2 (beta 1c's part; plan100b2/1c section 11, gsa1_100_skins.md 5's rows "Super", "Upgrades", "Aura, quills"): what libsa1's report says of the Super roles, the upgrade
+-- pieces, the aura model and the quills, once a skin identity (the check's report, or the first use's when it came first); numbers from the report only
+local PIECE = { ring = 1, shoes = 2 }
+function F.PartsLines(e, rep)
+    if not (F.Has1c() and type(rep) == "table" and type(e) == "table") then return end
+    local key = "parts_" .. tostring(e.identity)
+    if F.said[key] then return end
+    F.said[key] = true
+    local name = F.LogName(e)
+    local s = F.SuperOf(rep)
+    if s then
+        log("%s: Super Sonic: super body %s (head rise %.1f against the body's %.1f: told by %s), %s; drawn while Super: %s parts, %s triangles, ball %s", name, s.body, s.rise.super or 0,
+            s.rise.body or 0, tostring(s.told_body or "measure"), s.ball and ("super ball " .. s.ball) or "the game's Super ball", tostring(rep.super_parts), tostring(rep.super_triangles),
+            (tonumber(rep.super_ball_triangles) or 0) > 0 and (tostring(rep.super_ball_triangles) .. " triangles") or "the game's")
+    else
+        log("%s: Super Sonic: no Super Sonic files: it does not turn Super", name)
+    end
+    local dh = rep.disc_head_rise
+    if type(dh) == "table" and (tonumber(dh.sonic) or 0) ~= 0 then
+        once("disc_heads", "the disc's own heads rise %.1f (Sonic) and %.1f (Super) degrees", tonumber(dh.sonic) or 0, tonumber(dh.super) or 0)
+    end
+    local own_, fit = {}, {}
+    for _, w in ipairs(type(rep.upg_own) == "table" and rep.upg_own or {}) do own_[w] = true end
+    for _, w in ipairs(type(rep.upg_fit) == "table" and rep.upg_fit or {}) do fit[w] = true end
+    local dist = type(rep.upg_dist) == "table" and rep.upg_dist or {}
+    local function piece(w)
+        local d = w == "ring" and (tonumber(dist[1]) or 0) or math.max(tonumber(dist[2]) or 0, tonumber(dist[3]) or 0)
+        if own_[w] then return "its own" end
+        if fit[w] then return sformat("the game's (fits: the largest distance %.3f units)", d) end
+        return sformat("none of its own, the game's does not fit (%.3f units)", d)
+    end
+    log("%s: upgrades: Crystal Ring: %s; Light Speed Shoes: %s; skin.ini says %s; drawn as %s", name, piece("ring"), piece("shoes"), tostring(e.ini_upgrades), tostring(rep.upgrades_drawn))
+    if (tonumber(rep.aura_parts) or 0) > 0 then
+        log("%s: the Light Speed glow: its own aura model (%d parts, %d triangles, in the game's three passes)%s", name, tonumber(rep.aura_parts) or 0, tonumber(rep.aura_triangles) or 0,
+            F.AuraShells() and "; shown as a glow in its shape (Options: Mods)" or "")
+    else
+        log("%s: the Light Speed glow: a glow in its shape (%s parts)", name, tostring(rep.parts))
+    end
+    if (tonumber(rep.quills_points) or 0) > 0 then
+        log("%s: the quills %s (%d points, %d behind the game's line)", name, F.QuillsOn(e) and "sway" or "stay still (Options: Mods)", tonumber(rep.quills_points) or 0,
+            tonumber(rep.quills_moved) or 0)
+    else
+        log("%s: the quills stay still: its head is not built like Sonic's", name)
+    end
+end
+F.PIECE = PIECE
+
+-- 0..1 of a 6-hex colour (nil: none)
+local function rgb01(hex)
+    hex = I.Hex(hex)
+    if not hex then return nil end
+    return tonumber(string.sub(hex, 1, 2), 16) / 255, tonumber(string.sub(hex, 3, 4), 16) / 255, tonumber(string.sub(hex, 5, 6), 16) / 255
+end
+F.Rgb01 = rgb01
+-- the owner's answer 52: a skin's super_glow as three values 0..1 (nil: none, or 000000: the Super form's own glow)
+function F.SuperGlowRgb(e)
+    local r, g, b = rgb01(type(e) == "table" and e.super_glow or nil)
+    if r and (r + g + b) > 0 then return r, g, b end
+    return nil
+end
 local function desc_with(e, phase, files)
     local extra = { files = files, items = e.items }
+    -- the owner's answer 52 (rounds plan 14.1bu): skin.ini super_glow, the glow while the skin is Super, read by libsa1 at the load (src/module/bind_skinmodel.cpp hands it on as
+    -- sa1_skin_file_desc.super_glow_rgb); absent or 000000: the Super form's own glow. glow_color and trail_color stay the normal form's
+    local sr, sg, sb = F.SuperGlowRgb(e)
+    if sr then extra.super_glow_r, extra.super_glow_g, extra.super_glow_b = sr, sg, sb end
     local SP = GSA1.SkinPics
     if SP and SP.DescFields then
         local ok, t = pcall(SP.DescFields, e, phase)
@@ -1110,6 +1308,7 @@ function F.Check(e)
         return false
     end
     e.report = type(rep) == "table" and rep or {}
+    e.super = F.SuperOf(e.report)
     e.upgrade_model_compatibility = F.UpgradeClass(e)
     F.ReportLines(e, e.report)
     if P and P.Refresh then P.Refresh("a check") end
@@ -1172,11 +1371,13 @@ function F.Prepare(e, where)
     end
     rep = type(rep) == "table" and rep or {}
     e.report, e.checked = rep, true
+    e.super = F.SuperOf(rep)
     e.loaded = { slot = rep.slot, archive = rep.archive, generation = rep.generation }
     e.upgrade_model_compatibility = F.UpgradeClass(e)
     log("%s worn (%s): %d files handed over (%d bytes) in %.1f ms; libsa1: %s parts, %s triangles, ball %s; archive %s", F.LogName(e), tostring(where or "first use"), #e.models, total,
         ms, tostring(rep.parts), tostring(rep.triangles), tostring(rep.ball_triangles), tostring(rep.archive))
     log("%s", F.PictureLine(e, rep))
+    F.PartsLines(e, rep)
     return true
 end
 
@@ -1213,7 +1414,7 @@ local function job_body(j)
                 -- answer, so it is not checked twice)
                 local now = K.SKINS[e.id]
                 if now and now ~= e and now.custom and now.identity == e.identity and now.folder == e.folder and not now.checked and not now.broken and not now.waiting then
-                    for _, k in ipairs({ "report", "checked", "broken", "waiting", "upgrade_model_compatibility" }) do
+                    for _, k in ipairs({ "report", "checked", "broken", "waiting", "upgrade_model_compatibility", "super" }) do
                         if e[k] ~= nil then now[k] = e[k] end
                     end
                     now.checking = nil
@@ -1342,9 +1543,117 @@ hook.Add("GSA1CharacterCreated", "gsa1_skinsfile", function(C, how)
     log("self-check: %s: render option %d %s libsa1 %s (glow %s, trails %s, %s, %s, %s); voice %s: gsa1.SetVoiceless(%s) %s", F.LogName(e), v,
         took and "taken by" or ("refused (" .. tostring(C.skinAnimErr) .. ") by"), tostring(gsa1 and gsa1.LIBSA1_VERSION or "?"), F.GlowWords(e), F.TrailWords(e),
         F.FeetWords(), STITCH_WORDS[F.Stitch(e)] or "stitched", F.RimsWords(e), e.voice and "Sonic's" or "off", tostring(K.Voiceless(e)), vok and "taken" or "refused")
-    log("self-check: %s does not turn Super (custom skins turn Super in beta 1c)", F.LogName(e))
+    log("%s", F.SuperCheckLine(C))
     C.gsa1SkinDrawnSaid = nil
+    C.gsa1SuperDrawnSaid, C.gsa1PartsSaid, C.gsa1PartsFrom = nil, nil, nil
 end)
+
+-- SELF-CHECK 4 (1.0.0-beta2; plan100b2/1c section 11): each spawn of a custom skin, its world as the create made it (C.extras: cl_character.lua keeps the create's extras on the character)
+function F.SuperCheckLine(C)
+    local e = C and C.skin
+    local name = F.LogName(e)
+    local ex = type(C.extras) == "table" and C.extras or {}
+    local cf, sf = tonumber(ex.create_flags) or 0, tonumber(ex.super_flags) or 0
+    local Su = GSA1.Super
+    local cap = (Su and Su.Const and Su.Const("CREATE_SUPER_CAPABLE")) or 0x800
+    if bit.band(cf, cap) ~= 0 then
+        return sformat("self-check: %s's world is Sonic's General Super world (create flags 0x%X, super flags 0x%X): it turns Super with its own Super body", name, cf, sf)
+    end
+    if F.SuperBody(e) == false then
+        return sformat("self-check: %s's world is Sonic's own (create flags 0x%X): it has no Super Sonic files: it does not turn Super", name, cf)
+    end
+    local b = F.SuperBlock(e)
+    return sformat("self-check: %s's world is Sonic's own (create flags 0x%X): it does not turn Super (%s)", name, cf,
+        b or (F.SuperBody(e) == nil and "its files are not checked yet" or "the create did not ask for it: the super lines say why"))
+end
+
+-- the custom skin turned Super or back (feat/cl_super.lua's GSA1SuperForm), with the game step of the change
+hook.Add("GSA1SuperForm", "gsa1_skinsfile", function(C, super, why)
+    local e = C and C.skin
+    if not (e and e.custom) then return end
+    local Su = GSA1.Super
+    local st = Su and Su.State and Su.State(C)
+    local s = e.super
+    if super then
+        log("%s turned Super at step %d (%s): %s", F.LogName(e), st and tonumber(st.change_step) or 0, tostring(why),
+            type(s) == "table" and ("its own Super body" .. (s.ball and " and ball" or ", the game's Super ball")) or "?")
+    else
+        log("%s turned back at step %d (%s)", F.LogName(e), st and tonumber(st.change_step) or 0, tostring(why))
+    end
+end)
+
+-- SELF-CHECKS 5 AND 6 (1.0.0-beta2; plan100b2/1c section 11): the first Super frame of a custom wearer, the first pair the world shows an upgrade, the first aura pass, and with the
+-- quills on the first pair with the head step found (or none in 300 pairs); every number from gsa1.SkinFrame, libsa1's report and the frame's batches. Looked at four times a second
+-- while one of them is unsaid
+F.SELF_PERIOD = 0.25
+F.QUILLS_PAIRS = 300
+local function parts_check(C, e)
+    if not (F.Has1c() and gsa1 and gsa1.SkinFrame and e.loaded) then return end
+    local now = SysTime()
+    if now < (C.gsa1PartsNext or 0) then return end
+    local said = C.gsa1PartsSaid or {}
+    C.gsa1PartsSaid = said
+    local quills = F.QuillsOn(e)
+    if said.super and said.upg and said.aura and (said.quills or not quills) then return end
+    C.gsa1PartsNext = now + F.SELF_PERIOD
+    local ok, fr = pcall(gsa1.SkinFrame, C.id)
+    if not (ok and type(fr) == "table") then return end
+    local name, rep = F.LogName(e), e.report or {}
+    local Su = GSA1.Super
+    if not said.super and Su and Su.NoSuper and Su.NoSuper(C) then said.super = "never" end      -- (a wearer whose world cannot turn Super: nothing to wait for)
+    if not said.super and C.superForm and fr.super_pair == true then
+        local mine = 0
+        for i = 1, tonumber(C.batches and C.batches.count) or 0 do
+            local b = C.batches[i]
+            if type(b) == "table" and b.archive == e.loaded.archive then mine = mine + (tonumber(b.tris) or 0) end
+        end
+        if mine > 0 then
+            said.super = true
+            log("self-check: %s drawn Super (play): %d triangles of its Super parts this frame (libsa1's report: %s parts, %s triangles, ball %s); the head from joint 12, the Dreamcast "
+                .. "Super head's own turn left out", name, mine, tostring(rep.super_parts), tostring(rep.super_triangles),
+                (tonumber(rep.super_ball_triangles) or 0) > 0 and tostring(rep.super_ball_triangles) or "the game's")
+        end
+    end
+    local shown = tonumber(fr.upg_shown) or 0
+    if not said.upg and shown ~= 0 then
+        said.upg = true
+        local words = {}
+        for _, w in ipairs({ { "ring", "the Crystal Ring" }, { "shoes", "the Light Speed Shoes" } }) do
+            local b = PIECE[w[1]]
+            if bit.band(shown, b) ~= 0 then
+                local how = bit.band(tonumber(fr.upg_own_drawn) or 0, b) ~= 0 and "drawn as its own piece" or (bit.band(tonumber(fr.upg_game_drawn) or 0, b) ~= 0 and "the game's piece")
+                    or sformat("its plain part (skin.ini %s, Options %d)", tostring(e.ini_upgrades), F.Upgrades())
+                words[#words + 1] = sformat("%s shown by the game: %s", w[2], how)
+            end
+        end
+        if #words == 0 then words[1] = sformat("an upgrade without a piece shown by the game (0x%X)", shown) end
+        log("self-check: %s: %s", name, table.concat(words, "; "))
+    end
+    if not said.aura and (tonumber(fr.aura_passes) or 0) > 0 then
+        said.aura = true
+        if (tonumber(fr.aura_parts) or 0) > 0 then
+            log("self-check: %s: the Light Speed glow drawn: %d passes, %d parts each (its own aura model)", name, tonumber(fr.aura_passes) or 0, tonumber(fr.aura_parts) or 0)
+        else
+            log("self-check: %s: the Light Speed glow drawn: %d passes, shells of %s parts", name, tonumber(fr.aura_passes) or 0, tostring(rep.parts))
+        end
+    end
+    if quills and not said.quills then
+        local pairs_now = tonumber(fr.pairs) or 0
+        C.gsa1PartsFrom = C.gsa1PartsFrom or pairs_now
+        if (tonumber(fr.quills_found) or 0) > 0 and (tonumber(fr.quills_moved) or 0) > 0 then
+            said.quills = true
+            log("self-check: %s: the quills sway: the game's head step found, %d of %d points moved, the largest by %.4f units", name, tonumber(fr.quills_moved) or 0,
+                tonumber(rep.quills_points) or 0, tonumber(fr.quills_largest) or 0)
+        elseif (tonumber(rep.quills_points) or 0) == 0 then
+            said.quills = true
+            log("self-check: %s: the quills stay still: its head is not built like Sonic's", name)
+        elseif pairs_now - C.gsa1PartsFrom >= F.QUILLS_PAIRS then
+            said.quills = true
+            log("self-check: %s: the head step was not found in %d pairs: the quills stay still", name, F.QUILLS_PAIRS)
+        end
+    end
+end
+F.PartsCheck = parts_check
 
 -- 5's line 5 on Character Select (r1b-fix-gsa1: r1b-verify-gsa1's fail 7): the first frame the screen's batches (what gsa1.FrontendBatches gave feat/cl_charselect.lua's paint, that file
 -- unchanged: select T8) carry a custom skin's archive, once a skin identity a session; looked at four times a second while Character Select is open and a loaded custom skin has not been said
@@ -1409,6 +1718,7 @@ hook.Add("Think", "gsa1_skinsfile", function()
                 tostring(rep.parts), tostring(rep.triangles), tostring(rep.ball_triangles))
         end
     end
+    parts_check(C, e)
     if not e.voice and gsa1 and gsa1.SkinState and SysTime() >= voice_next then
         voice_next = SysTime() + 1
         local ok, st = pcall(gsa1.SkinState, C.id)
@@ -1497,6 +1807,27 @@ if cvars and cvars.AddChangeCallback then
         log("custom skins' voice setting %s: %d worn skins %s", v == "0" and "off" or "on", n, v == "0" and "speak with Sonic's voice" or "follow their skin.ini")
     end, "gsa1_skinsfile")
     cvars.AddChangeCallback("gsa1_skins_custom", function() F.Scan("Load custom skins changed") end, "gsa1_skinsfile")
+    -- 1.0.0-beta2 (beta 1c's part): the upgrades, the glow and the quills at once on every custom wearer; Super Sonic re-makes a custom wearer where it stands (feat/cl_super.lua's
+    -- option_changed, after S.RECREATE_DELAY)
+    local function needs() return F.Has1c() and "" or ("; this G-SA1 module " .. F.NEEDS_B2 .. ": nothing is sent") end
+    cvars.AddChangeCallback("gsa1_skins_super", function(_, _, v)
+        if P and P.Refresh then P.Refresh("Super Sonic on custom skins") end
+        log("custom skins can turn Super Sonic: %s (gsa1_skins_super %s): a custom skin you wear is made again where it stands%s", v == "0" and "off" or "on", tostring(v), needs())
+    end, "gsa1_skinsfile")
+    cvars.AddChangeCallback("gsa1_skins_upgrades", function(_, _, v)
+        local n = F.ApplyAll(nil, "anim")
+        log("upgrade models on custom skins: %s (gsa1_skins_upgrades %s): %d worn skins changed at once%s", UPG_WORDS[F.Upgrades()] or "?", tostring(v), n, needs())
+    end, "gsa1_skinsfile")
+    cvars.AddChangeCallback("gsa1_skins_aura", function(_, _, v)
+        local n = F.ApplyAll(nil, "anim")
+        log("a custom skin's Light Speed glow: %s (gsa1_skins_aura %s): %d worn skins changed at once%s", F.AuraShells() and "always a glow in its shape" or "its own aura model when it has one",
+            tostring(v), n, needs())
+    end, "gsa1_skinsfile")
+    cvars.AddChangeCallback("gsa1_skins_quills", function(_, _, v)
+        local n = F.ApplyAll(nil, "anim")
+        log("custom skins' quills sway like Sonic's: %s (gsa1_skins_quills %s): %d worn skins changed at once (a skin's own Quills row wins)%s", v == "1" and "on" or "off", tostring(v), n,
+            needs())
+    end, "gsa1_skinsfile")
 end
 -- a skin's own setting changed (the Mods page's rows): at once. (land-b1b, r1b-final's LOW: one log line, so the owner's log records the choice; the skin by
 -- F.LogName: its folder when its name comes from a mod.ini)
@@ -1511,11 +1842,14 @@ function F.SkinChanged(e, key)
         if P and P.Refresh then P.Refresh("on / off") end
         return
     end
-    local n = F.ApplyAll(e, (key == "voice") and "voice" or ((key == "stitch" or key == "colors") and "anim" or nil))
+    local n = F.ApplyAll(e, (key == "voice") and "voice" or ((key == "stitch" or key == "colors" or key == "quills") and "anim" or nil))
     local now = ""
     if key == "stitch" then
         now = sformat("; now %s%s; Character Select's circle always shows Sonic's own way (like Sonic's welds)", STITCH_WORDS[F.Stitch(e)] or "stitched",
             (tonumber(v) or -1) < 0 and " (as every custom skin)" or "")
+    elseif key == "quills" then
+        now = sformat("; the quills now %s%s%s", F.QuillsOn(e) and "sway like Sonic's" or "stay still", (tonumber(v) or -1) < 0 and " (as every custom skin)" or "",
+            F.Has1c() and "" or ("; this G-SA1 module " .. F.NEEDS_B2 .. ": nothing is sent"))
     end
     log("%s: its own setting \"%s\" is now %s (%s): %d worn changed at once%s", F.LogName(e), key, tostring(v), tostring(name), tonumber(n) or 0, now)
 end
@@ -1544,9 +1878,12 @@ function F.DetailLines(row)
     local e = row.entry
     if not e then return {} end
     local out = {}
-    out[#out + 1] = sformat("Console name %s; %d model files (%d bytes)%s; upgrades %s (the upgrade circle %s: %s); voice %s; glow %s; trails %s", e.id, #e.models, e.model_bytes or 0,
-        e.kind == "modloader" and " from its data INI" or "", tostring(e.ini_upgrades), CIRCLE[e.upgrade_model_compatibility] or "red", F.UPGRADE_WORDS,
-        F.VoiceWords(e), F.GlowWords(e), F.TrailWords(e))
+    out[#out + 1] = sformat("Console name %s; %d model files (%d bytes)%s; upgrades %s (the upgrade circle %s: %s); voice %s; glow %s; trails %s; glow while Super %s", e.id, #e.models,
+        e.model_bytes or 0, e.kind == "modloader" and " from its data INI" or "", tostring(e.ini_upgrades), CIRCLE[e.upgrade_model_compatibility] or "red", F.UpgradeWords(e),
+        F.VoiceWords(e), F.GlowWords(e), F.TrailWords(e), F.SuperGlowWords(e))
+    -- 1.0.0-beta2 (beta 1c's part): Super Sonic on this skin, and its parts (the report's numbers)
+    local sx = type(e.super) == "table" and e.super or nil
+    out[#out + 1] = sformat("Super Sonic: it %s%s", F.SuperWords(e), sx and sformat(" (super body %s%s)", sx.body, sx.ball and (", super ball " .. sx.ball) or ", the game's Super ball") or "")
     local rep = e.report
     if type(rep) == "table" and type(rep.files) == "table" then
         local roles = {}
@@ -1555,6 +1892,12 @@ function F.DetailLines(row)
         end
         if #roles > 0 then out[#out + 1] = "Files: " .. table.concat(roles, ", ") end
         out[#out + 1] = sformat("Drawn: %s parts, %s triangles, ball %s triangles", tostring(rep.parts), tostring(rep.triangles), tostring(rep.ball_triangles))
+        if F.Has1c() then
+            out[#out + 1] = sformat("Its own aura model: %s; quills: %s", (tonumber(rep.aura_parts) or 0) > 0 and sformat("%d parts", tonumber(rep.aura_parts) or 0) or "none (a glow in its shape)",
+                (tonumber(rep.quills_points) or 0) > 0 and sformat("%d points, %d behind the game's line, %s", tonumber(rep.quills_points) or 0, tonumber(rep.quills_moved) or 0,
+                    F.QuillsOn(e) and "they sway" or "still")
+                or "its head is not built like Sonic's: still")
+        end
     else
         local rels = {}
         for _, m in ipairs(e.models) do rels[#rels + 1] = m.rel end
@@ -1633,7 +1976,26 @@ if P and P.AddGlobalRows then
             .. "next time the skin is shown).")
         panel:CheckBox("Skins use their own life icon in the HUD", "gsa1_skins_life_icon")
         panel:ControlHelp("A skin's own lives icon (its skin.ini's use_life_icon, or the icon a Mod Loader mod's pictures carry) replaces the character's icon by the lives. Off: always the game's icon.")
-        P.Greyed(panel, F.BETA1C .. ": custom skins can turn Super Sonic, wear upgrade models, draw their own aura and sway their quills in 1.0.0-beta1c.")
+        -- 1.0.0-beta2 (beta 1c's part; plan100b2/1c section 10; the owner's answers 35, 37-39): each greyed, and sending nothing, while the module's skin_file is below 2
+        local has = F.Has1c()
+        local function grey(ctl)
+            if not has and ctl and ctl.SetEnabled then ctl:SetEnabled(false) end
+            return ctl
+        end
+        grey(panel:CheckBox("Custom skins can turn Super Sonic", "gsa1_skins_super"))
+        panel:ControlHelp("A custom skin that has its own Super Sonic files turns Super the way Sonic does (the Super Sonic page: its rings, the jump and the action button, the key), with its "
+            .. "own Super body and ball. A skin without Super Sonic files never turns Super. Off: no custom skin turns Super. Changing it re-makes a custom skin you are wearing where it "
+            .. "stands. Metal Sonic, Mecha Sonic and followers never turn Super.")
+        grey(P.Combo(panel, "Upgrade models on custom skins", "gsa1_skins_upgrades", { { 0, "As each skin says" }, { 1, "Only a skin's own pieces" }, { 2, "None" } }))
+        panel:ControlHelp("As each skin says (its skin.ini's upgrade_model_compatibility, or for a Mod Loader skin what its files carry): its own upgrade pieces, and the game's where they "
+            .. "fit its skeleton. Only a skin's own pieces: never the game's. None: every custom skin keeps its plain parts. The Upgrades panel still decides which upgrades show. At once.")
+        grey(P.Combo(panel, "A custom skin's Light Speed glow", "gsa1_skins_aura", { { 0, "Its own aura model when it has one" }, { 1, "Always a glow in the skin's shape" } }))
+        panel:ControlHelp("Its own aura model when it has one: drawn the way the game draws its aura (some skins' aura is small), else a glow in the skin's shape. Always a glow in the "
+            .. "skin's shape, like Metal Sonic's. At once.")
+        grey(panel:CheckBox("Custom skins' quills sway like Sonic's", "gsa1_skins_quills"))
+        panel:ControlHelp("The game's own quill sway on the skin's head, with the angles the game works out for Sonic at that moment. Off (the default): the quills stay as the model has "
+            .. "them. A skin whose head is not built like Sonic's stays still (its block below says so). Each skin's own Quills row can choose for it alone. At once.")
+        if not has then P.Greyed(panel, "(These four rows need the 1.0.0-beta2 module: this G-SA1 module draws a custom skin's plain parts only.)") end
     end)
 end
 local PIC_CHOICES = { { 0, "As its skin.ini says (auto_generate_...)" }, { 1, "Made by G-SA1" }, { 2, "Your own picture (the skin.ini's place)" } }
@@ -1658,7 +2020,13 @@ if P and P.AddSkinRows then
                 P.Combo(panel, "Nameplate text", P.SkinConVarName(e, "plate"), { { 0, "BY and the mod's author" }, { 1, "The skin's own name" } })
             end
         end
-        P.Greyed(panel, F.BETA1C)
+        -- 1.0.0-beta2 (beta 1c's part; plan100b2/1c section 10; the owner's answer 38): this skin's own quills row; its Super Sonic, live (checking -> what its files say)
+        local qc = P.Combo(panel, "Quills", P.SkinConVarName(e, "quills"), { { -1, OWN }, { 1, "Sway like Sonic's" }, { 0, "Stay still" } })
+        if not F.Has1c() then
+            if qc and qc.SetEnabled then qc:SetEnabled(false) end
+            P.Greyed(panel, "Quills, Super Sonic and the upgrade pieces on custom skins need the 1.0.0-beta2 module")
+        end
+        if P.Live then P.Live(panel, function() return "Super Sonic: it " .. F.SuperWords(e) end) end
     end)
 end
 -- each per-skin ConVar's change, at once (the ConVars are made at registration: callbacks are added once per name)

@@ -22,6 +22,16 @@ T.TOOLTIP = "Sonic Adventure objects (G-SA1)"
 T.HOOK = "PopulateGSA1"
 
 -- each category: name, a 16x16 icon, classes() = the entity classes it lists (in this order)
+-- 1.0.0-beta2 (sadc docs/research/gsa1_100_plan.md 3.4: "Springs and Panels, Checkpoints and Switches, Hazards, Rockets,
+-- Goals, Invisible" after Rings and Item Boxes, before Board and Followers): the groups of feat/sh_objects.lua's O.ROWS
+-- (O.CategoryClasses); a group whose classes the module cannot run (or that are not installed) is not shown. Goals come
+-- with the capsule's round
+local function row_group(name)
+    return function()
+        local O = GSA1.Objects
+        return O and O.CategoryClasses and O.CategoryClasses(name) or {}
+    end
+end
 T.CATEGORIES = T.CATEGORIES or {
     { name = "Rings and Item Boxes", icon = "icon16/coins.png", classes = function()
         local out = {}
@@ -29,6 +39,11 @@ T.CATEGORIES = T.CATEGORIES or {
         for _, c in ipairs(O and O.CLASSES or {}) do out[#out + 1] = c.class end
         return out
     end },
+    { name = "Springs and Panels", icon = "icon16/arrow_up.png", classes = row_group("Springs and Panels") },
+    { name = "Checkpoints and Switches", icon = "icon16/flag_green.png", classes = row_group("Checkpoints and Switches") },
+    { name = "Hazards", icon = "icon16/error.png", classes = row_group("Hazards") },
+    { name = "Rockets", icon = "icon16/lightning.png", classes = row_group("Rockets") },
+    { name = "Invisible", icon = "icon16/shape_square.png", classes = row_group("Invisible") },
 }
 -- 0.9.5 (gsa1_095_plan.md 5.5; board095_gsa1.md F4, the load-order trap): categories any feature file may append in any
 -- load order (feat/cl_board.lua loads before this file), listed after T.CATEGORIES; classes is a FUNCTION (T.Items)

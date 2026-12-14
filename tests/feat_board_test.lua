@@ -460,7 +460,10 @@ local SB = SG and SG.Board
 
 -- the client: the autorun with a mock module that has the board (5.4), the emote wheel and the previews ----------------------
 GSA1 = nil
-local G = M.module({ features = { board = 1, emote = 3, preview = 2 } })
+-- the mock's "preview" follows the snapshot's libsa1.h as bind_preview.cpp's does: 3 with SA1_API_SET_CATALOGUE (1.0.0-beta2)
+local PREVIEW_V = string.find(host_read(string.gsub(tests, "[/" .. string.char(92) .. "]tests$", "")
+    .. "/build/deps/include/libsa1.h") or "", "#define SA1_API_SET_CATALOGUE", 1, true) and 3 or 2
+local G = M.module({ features = { board = 1, emote = 3, preview = PREVIEW_V } })
 local BM = { calls = {}, chars = {}, refuse = nil, bad = {}, hurt = -1, held = 0, walk = nil, sounds = {} }
 local function bcall(name, ...) BM.calls[#BM.calls + 1] = { name, ... } end
 local function bcalls(name)

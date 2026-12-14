@@ -26,16 +26,37 @@ bool whole(float f, float lo, float hi)
     return std::isfinite(f) && f >= lo && f <= hi && std::floor(f) == f;
 }
 
-sa1_set_record blank(uint32_t type, uint32_t object, uint32_t index)
+sa1_set_record blank(uint32_t type, uint32_t object, uint32_t index, uint32_t kinds = 0)
 {
     sa1_set_record r;
     std::memset(&r, 0, sizeof r);
     r.struct_size = sizeof r;
     r.type = type;
     r.flags = 0;
-    r.kinds = 0;
+    r.kinds = kinds;            // 1.0.0-beta2: the characters' mask (0 = all)
     r.user = ((uint64_t)object << 8) | (uint64_t)(index & 0xFFu);
     return r;
+}
+
+// 1.0.0-beta2: the raw rotation words of d into r (libsa1's SA1_API_SET_CATALOGUE); false with err when d has words and
+// this libsa1 cannot take them
+bool put_words(const Desc &d, sa1_set_record &r, std::string &err)
+{
+    if (d.words_set == 0) {
+        return true;
+    }
+#if defined(SA1_API_SET_CATALOGUE)
+    r.flags = d.words_set & (SA1_SET_REC_RAW_X | SA1_SET_REC_RAW_Y | SA1_SET_REC_RAW_Z);
+    for (int k = 0; k < 3; k++) {
+        r.raw_ang[k] = (d.words_set & (1u << k)) ? d.words[k] : (uint16_t)0;
+    }
+    r.reserved = 0;
+    return true;
+#else
+    (void)r;
+    err = "this libsa1 has no raw rotation words (SA1_API_SET_CATALOGUE, 1.0.0-beta2)";
+    return false;
+#endif
 }
 
 // the line's record g of `count` rings: its ring count k and the place (0 .. count - 1) of its ring 0
@@ -77,8 +98,17 @@ bool group_args(const Desc &d, uint32_t &count, float &s, uint32_t &shape, std::
 
 bool common_args(const Desc &d, std::string &err)
 {
-    if (d.type < SA1_OBJTYPE_RING || d.type > SA1_OBJTYPE_ITEMBOX_AIR) {
-        err = format("unknown object type %u (1 Ring, 2 ring group, 3 Item Box, 4 Item Box (Air))", (unsigned)d.type);
+    if (d.type < SA1_OBJTYPE_RING || d.type > kMaxType) {
+        err = format("unknown object type %u (1 Ring, 2 ring group, 3 Item Box, 4 Item Box (Air), 5 .. %u the SET catalogue)",
+                     (unsigned)d.type, (unsigned)kMaxType);
+        return false;
+    }
+    if (d.kinds > kKindsAll) {
+        err = format("characters 0x%X (a mask of the nine kinds, 0 .. 0x1FF)", (unsigned)d.kinds);
+        return false;
+    }
+    if (d.words_set & ~(kWordX | kWordY | kWordZ)) {
+        err = format("raw words 0x%X (x 1, y 2, z 4)", (unsigned)d.words_set);
         return false;
     }
     if (!finite3(d.pos) || !finite3(d.ang) || !finite3(d.p)) {
@@ -156,7 +186,7 @@ uint32_t record_count(const Desc &d)
         return 0;
     }
     if (d.type != SA1_OBJTYPE_O_GRING) {
-        return 1;
+        return 1;               // (a ring, a box, every type of the 1.0 catalogue: one record)
     }
     uint32_t count = 0, shape = 0;
     float s = 0.0f;
@@ -187,9 +217,12 @@ bool make_records(const Desc &d, float hu_per_unit, uint32_t object, std::vector
     const float fwd[3] = {am[0], am[3], am[6]};
     switch (d.type) {
     case SA1_OBJTYPE_RING: {
-        sa1_set_record r = blank(d.type, object, 0);
+        sa1_set_record r = blank(d.type, object, 0, d.kinds);
         std::memcpy(r.position, d.pos, sizeof r.position);
         std::memcpy(r.rotation, rot, sizeof r.rotation);
+        if (!put_words(d, r, err)) {
+            return false;
+        }
         out.push_back(r);
         return true;
     }
@@ -204,7 +237,7 @@ bool make_records(const Desc &d, float hu_per_unit, uint32_t object, std::vector
             uint32_t n = 0, m = 0;
             circle_split(count, n, m);
             for (uint32_t k = 0; k < m; k++) {
-                sa1_set_record r = blank(d.type, object, k);
+                sa1_set_record r = blank(d.type, object, k, d.kinds);
                 std::memcpy(r.position, d.pos, sizeof r.position);
                 turn_about_up(rot, (double)k * 360.0 / (double)count, r.rotation);
                 r.params[0] = (float)n;                 // a circle of n rings: ring i = 1 .. n
@@ -219,7 +252,7 @@ bool make_records(const Desc &d, float hu_per_unit, uint32_t object, std::vector
             uint32_t k = 0, centre = 0;
             line_record(count, g, k, centre);
             double off = (double)s * line_offset(count, (double)centre);
-            sa1_set_record r = blank(d.type, object, g);
+            sa1_set_record r = blank(d.type, object, g, d.kinds);
             for (int c = 0; c < 3; c++) {
                 r.position[c] = (float)((double)d.pos[c] + (double)fwd[c] * off);
             }
@@ -237,7 +270,7 @@ bool make_records(const Desc &d, float hu_per_unit, uint32_t object, std::vector
             err = format("an item box holds one of the game's 9 items (0 .. 8), not %g", (double)d.p[0]);
             return false;
         }
-        sa1_set_record r = blank(d.type, object, 0);
+        sa1_set_record r = blank(d.type, object, 0, d.kinds);
         std::memcpy(r.position, d.pos, sizeof r.position);
         r.params[0] = d.p[0];
         if (d.type == SA1_OBJTYPE_ITEMBOX) {
@@ -247,11 +280,34 @@ bool make_records(const Desc &d, float hu_per_unit, uint32_t object, std::vector
         } else {
             std::memcpy(r.rotation, rot, sizeof r.rotation);
         }
+        if (!put_words(d, r, err)) {
+            return false;
+        }
         out.push_back(r);
         return true;
     }
     default:
         break;
+    }
+    // 1.0.0-beta2: the SET catalogue's types (5 ..): one record, the entity's place and rotation (the game's own forward
+    // is the entity's: record_matrix; libsa1 applies the type's rotation order, a raw axis never from it), the params as
+    // the game reads them, the raw words, the characters. A point type (the rockets' target): pos + p, bounded like pos
+    if (d.type > SA1_OBJTYPE_ITEMBOX_AIR && d.type <= kMaxType) {
+        sa1_set_record r = blank(d.type, object, 0, d.kinds);
+        std::memcpy(r.position, d.pos, sizeof r.position);
+        std::memcpy(r.rotation, rot, sizeof r.rotation);
+        for (int k = 0; k < 3; k++) {
+            r.params[k] = d.scl_point ? d.pos[k] + d.p[k] : d.p[k];
+            if (d.scl_point && !(std::fabs(r.params[k]) <= kMaxCoord)) {
+                err = format("the target %g is outside the map (%g)", (double)r.params[k], (double)kMaxCoord);
+                return false;
+            }
+        }
+        if (!put_words(d, r, err)) {
+            return false;
+        }
+        out.push_back(r);
+        return true;
     }
     err = format("unknown object type %u", (unsigned)d.type);
     return false;
@@ -367,7 +423,9 @@ static bool state_ok(uint32_t type, uint32_t state, std::string &err)
         err = format("state 0x%X (PRESENT 1, BROKEN 2)", (unsigned)state);
         return false;
     }
-    if ((state & SA1_SET_STATE_BROKEN) && type != SA1_OBJTYPE_ITEMBOX) {
+    // (1.0.0-beta2: BROKEN is SA1_SET_STATE_USED of the catalogue's types too - the checkpoint lit; libsa1 refuses it for a
+    // type whose info.states lacks it)
+    if ((state & SA1_SET_STATE_BROKEN) && type != SA1_OBJTYPE_ITEMBOX && type <= SA1_OBJTYPE_ITEMBOX_AIR) {
         err = "BROKEN is the ground Item Box's state only";
         return false;
     }
@@ -436,7 +494,9 @@ sa1_status Registry::update(uint32_t id, const Desc &d, Sink &s, std::string &er
         st_.last_error = err;
         return SA1_ERR_INVALID_ARGUMENT;
     }
-    if (d.type != o.desc.type) {
+    // (1.0.0-beta2: a one-record object may change its type - a rocket ticked "Armed" is Rocket HS; libsa1's sa1_set_update
+    // takes it - but never to or from a ring group, whose records follow its layout)
+    if (d.type != o.desc.type && (d.type == SA1_OBJTYPE_O_GRING || o.desc.type == SA1_OBJTYPE_O_GRING)) {
         err = "an object keeps its type";
         st_.failures++;
         st_.last_error = err;

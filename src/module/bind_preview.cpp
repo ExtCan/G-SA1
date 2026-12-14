@@ -184,8 +184,8 @@ GSA1_FN(gsa1_preview_PreviewTypes)
 GSA1_FN(gsa1_preview_PreviewAdd)
 {
     static const char *usage =
-        "PreviewAdd({kind = 0..8, type = 1..4 (or gsa1.PREVIEW.BOARD with kind 0 | 2), params = {p1, p2, p3}, rotation = "
-        "{9 numbers} | nil, state = 1..3, user_bits = 0..255})";
+        "PreviewAdd({kind = 0..8, type = 1..64 (or gsa1.PREVIEW.BOARD with kind 0 | 2), params = {p1, p2, p3}, rotation = "
+        "{9 numbers} | nil, state = 1..3, user_bits = 0..255 [, wx =, wy =, wz = 0..65535]})";
     if (!LUA->IsType(1, LT::Table)) {
         return push_nil_msg(LUA, usage, "bad_argument");
     }
@@ -219,6 +219,18 @@ GSA1_FN(gsa1_preview_PreviewAdd)
             return push_nil_msg(LUA, usage, "bad_argument");
         }
         d.user_bits = (uint32_t)v;
+    }
+    // 1.0.0-beta2 (feature "preview" 3, libsa1's SA1_API_SET_CATALOGUE): the raw rotation words wx / wy / wz, 0..65535,
+    // as gsa1.SetAdd's opts (the axes the type reads as words; libsa1 refuses the others)
+    static const char *const wnames[3] = {"wx", "wy", "wz"};
+    for (int k = 0; k < 3; k++) {
+        if (raw_get_number(LUA, t, wnames[k], v)) {
+            if (!(v >= 0.0 && v <= 65535.0) || std::floor(v) != v) {
+                return push_nil_msg(LUA, usage, "bad_argument");
+            }
+            d.words[k] = (uint16_t)v;
+            d.words_set |= 1u << k;
+        }
     }
     sa1_context *ctx = ready_ctx();
     if (!ctx) {
@@ -537,8 +549,12 @@ const gsa1::FeatureFn k_preview_fns[] = {
 
 }  // namespace
 
-// version 1 (0.9.4b): the SET types; version 2 (0.9.5, with libsa1's SA1_PREVIEW_BOARD): the board model (gsa1.PREVIEW.BOARD)
-#if defined(SA1_PREVIEW_BOARD)
+// version 1 (0.9.4b): the SET types; version 2 (0.9.5, with libsa1's SA1_PREVIEW_BOARD): the board model (gsa1.PREVIEW.BOARD);
+// version 3 (1.0.0-beta2, with libsa1's SA1_API_SET_CATALOGUE as well): PreviewAdd's raw words wx / wy / wz and the
+// catalogue's types (libsa1's sa1_preview_type_get says which of them have a showcase)
+#if defined(SA1_PREVIEW_BOARD) && defined(SA1_API_SET_CATALOGUE)
+GSA1_FEATURE(preview, 3, k_preview_fns, preview_open, preview_close, gsa1::kCloseDefault);
+#elif defined(SA1_PREVIEW_BOARD)
 GSA1_FEATURE(preview, 2, k_preview_fns, preview_open, preview_close, gsa1::kCloseDefault);
 #else
 GSA1_FEATURE(preview, 1, k_preview_fns, preview_open, preview_close, gsa1::kCloseDefault);

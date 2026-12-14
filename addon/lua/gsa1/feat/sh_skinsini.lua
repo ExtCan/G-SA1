@@ -68,6 +68,11 @@ I.KEYS = {
     { key = "trail_color", kind = "hex",
       help = "The colour of the Light Speed charge's sparkles and streaks. Only the hue is used: the trails keep the game's brightness, so a grey, white or black keeps the game's blue",
       values = "6 hex digits, with or without #", doc_default = "the game's blue" },
+    -- 1.0.0-beta2 (the owner's answer 52, rounds plan 14.1bu: "Add a super_glow: in the ini file"): the glow's colour while the skin is Super. The owner wrote it with ':', so the reader
+    -- also takes "super_glow:" (this key only), with a note on its line
+    { key = "super_glow", kind = "hex",
+      help = "The colour of the glow while the skin is Super (a Light Speed Dash charged as Super Sonic); glow_color and trail_color stay the normal form's. 000000: the Super form's own glow",
+      values = "6 hex digits, with or without #", doc_default = "the Super form's own glow" },
 }
 I.KEY = {}
 for i, row in ipairs(I.KEYS) do
@@ -444,6 +449,13 @@ local function parse(bytes)
                 note(n, "a [section] line: skin.ini has none, skipped")
             else
                 local key, value = smatch(t, "^([%a_][%w_]*)[ \t]*=(.*)$")
+                local colon = false
+                if not key then
+                    -- (1.0.0-beta2, the owner's answer 52: "super_glow:" as the owner wrote it is read as super_glow=, with a note; every other "key:" line stays plain words)
+                    local k2, v2 = smatch(t, "^([%a_][%w_]*)[ \t]*:(.*)$")
+                    if k2 and slower(k2) == "super_glow" then key, value, colon = k2, v2, true end
+                end
+                if colon then note(n, "super_glow written with ':': read as super_glow=") end
                 if not key then
                     out.prose = out.prose + 1
                 else

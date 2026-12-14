@@ -72,6 +72,12 @@ local function num(k, d)
 end
 O.Num = num
 
+-- 1.0.0-beta2: the module has the SET catalogue (feature "objects" 4: the types 5 .., opts, other_window)
+local function catalogued()
+    return have() and (not GSA1.HasFeature or GSA1.HasFeature("objects", O.ROWS_FEATURE or 4))
+end
+O.Catalogued = catalogued
+
 -- 0.9.4b: the module takes the range and the screen width (feature "objects" 3)
 local function ranged()
     return have() and (not GSA1.HasFeature or GSA1.HasFeature("objects", O.RANGE_VERSION or 3))
@@ -149,16 +155,56 @@ function O.Log(fmt, ...)
     GSA1.Log("objects", fmt, ...)
 end
 
--- an entity's place in the module: type, p1, p2, p3 (sh_objects.lua O.Describe; HU)
+-- an entity's place in the module: type, p1, p2, p3 (sh_objects.lua O.Describe; HU). 1.0.0-beta2: a row class (O.ROWS) -
+-- its row's libsa1 type and the columns as the game reads them (a rocket's target relative to it: the module adds the
+-- entity's position)
 local function params(ent)
     local d = O.Describe(ent)
+    if d.row then return d, d.type, d.vals.sx, d.vals.sy, d.vals.sz end
     if d.type == O.TYPE.O_GRING then return d, d.type, d.count, d.size, d.shape end
     if d.type == O.TYPE.ITEMBOX or d.type == O.TYPE.ITEMBOX_AIR then return d, d.type, d.contents, 0, 0 end
     return d, d.type, 0, 0, 0
 end
 
+-- 1.0.0-beta2: the opts of a record (its raw words, its characters: O.RowOpts), in the rec's own table (no garbage), or nil
+local function opts_of(rec, ent, d)
+    if not catalogued() then return nil end
+    local o = O.RowOpts(ent, d.row, rec.opts or {})
+    if o then rec.opts = o end
+    if o == nil and ent.GetKinds then
+        -- (a ring or a box: no row words, only its characters)
+        local k = math.floor(tonumber(ent:GetKinds()) or 0)
+        if k ~= 0 and k ~= O.KINDS_ALL then
+            rec.opts = rec.opts or {}
+            rec.opts.wx, rec.opts.wy, rec.opts.wz, rec.opts.kinds = nil, nil, nil, k
+            return rec.opts
+        end
+    end
+    return o
+end
+
+local function same_opts(rec, o)
+    local a = rec.sentOpts
+    if o == nil then return a == nil end
+    return a ~= nil and a[1] == o.wx and a[2] == o.wy and a[3] == o.wz and a[4] == o.kinds
+end
+
+local function keep_opts(rec, o)
+    if o == nil then
+        rec.sentOpts = nil
+        return
+    end
+    rec.sentOpts = rec.sentOpts or {}
+    rec.sentOpts[1], rec.sentOpts[2], rec.sentOpts[3], rec.sentOpts[4] = o.wx, o.wy, o.wz, o.kinds
+end
+
 -- the shared state word (SA1_SET_STATE_*) and the user bits per record
 local function state_of(ent, d)
+    if d.row and d.type > O.TYPE.ITEMBOX_AIR then
+        -- 1.0.0-beta2: the catalogue's types are there (their USED state, the checkpoint lit, is the host state's)
+        local used = O.UsedOf and O.UsedOf(ent, d) or false
+        return O.STATE_PRESENT + (used and O.STATE_BROKEN or 0)
+    end
     local present = d.type == O.TYPE.O_GRING or d.type == O.TYPE.ITEMBOX or (tonumber(ent:GetState()) or 1) ~= 0
     local broken = d.type == O.TYPE.ITEMBOX and ent.GetBroken and ent:GetBroken() == true
     return (present and O.STATE_PRESENT or 0) + (broken and O.STATE_BROKEN or 0)
@@ -253,7 +299,13 @@ local function add(rec, now)
     end
     local st = state_of(ent, d)
     local pos, ang = ent:GetPos(), ent:GetAngles()
-    local id, err, code = gsa1.SetAdd(t, pos, ang, p1, p2, p3, rec.idx, st)
+    local opts = opts_of(rec, ent, d)
+    local id, err, code
+    if opts then
+        id, err, code = gsa1.SetAdd(t, pos, ang, p1, p2, p3, rec.idx, st, opts)
+    else
+        id, err, code = gsa1.SetAdd(t, pos, ang, p1, p2, p3, rec.idx, st)
+    end
     if not id then
         rec.retry = now + (code == "not_ready" and 0.5 or 2.0)
         if code == "unsupported" then
@@ -268,6 +320,8 @@ local function add(rec, now)
         return false
     end
     rec.id, rec.gen, rec.unavailable = id, O.gen, nil
+    keep_opts(rec, opts)
+    if d.row then O.SayPlaced(ent, d) end
     O.EntityBounds(ent, d)
     rec.pos, rec.ang, rec.t, rec.p1, rec.p2, rec.p3 = Vector(pos), Angle(ang), t, p1, p2, p3
     rec.nrec = O.RecordCount(d)
@@ -307,7 +361,15 @@ local function check(rec, now)
         return
     end
     local d, t, p1, p2, p3 = params(ent)
-    local described = t ~= rec.t or p1 ~= rec.p1 or p2 ~= rec.p2 or p3 ~= rec.p3
+    if t ~= rec.t then
+        -- 1.0.0-beta2: a new type (a rocket's Armed box: Rocket H <-> Rocket HS): the old object out, the new one in
+        if gsa1.SetRemove then gsa1.SetRemove(rec.id) end
+        rec.id, rec.retry = nil, now
+        add(rec, now)
+        return
+    end
+    local opts = opts_of(rec, ent, d)
+    local described = p1 ~= rec.p1 or p2 ~= rec.p2 or p3 ~= rec.p3 or not same_opts(rec, opts)
     local pos, ang = ent:GetPos(), ent:GetAngles()
     local moved = ent.GetMoved and ent:GetMoved() or 0
     local update = described
@@ -325,15 +387,24 @@ local function check(rec, now)
     end
     rec.moved = moved
     if update then
-        local ok, err = gsa1.SetUpdate(rec.id, pos, ang, p1, p2, p3)
+        local ok, err
+        if opts or rec.sentOpts then
+            ok, err = gsa1.SetUpdate(rec.id, pos, ang, p1, p2, p3, opts)
+        else
+            ok, err = gsa1.SetUpdate(rec.id, pos, ang, p1, p2, p3)
+        end
         if ok then
+            keep_opts(rec, opts)
             if described then O.EntityBounds(ent, d) end
             rec.pos, rec.ang, rec.moving = Vector(pos), Angle(ang), nil
             rec.t, rec.p1, rec.p2, rec.p3 = t, p1, p2, p3
             rec.nrec = O.RecordCount(d)
             O.stats.updates = O.stats.updates + 1
         else
-            rec.id = nil      -- added again (the module forgot it, or the description is new)
+            -- added again (the module forgot it, or the description is new); 1.0.0-beta2: the old one out first (a
+            -- refused update leaves the module's object as it was)
+            if gsa1.SetRemove then gsa1.SetRemove(rec.id) end
+            rec.id = nil
             rec.retry = now
             O.Log("%s %d: the update failed (%s); placed again", ent.PrintName or "object", rec.idx, tostring(err))
             return
@@ -360,6 +431,7 @@ O.movingSet = O.movingSet or {}
 
 local rr = 1
 local next_scan, cfg_rings, cfg_boxes, cfg_gen, cfg_range, cfg_vt = 0, nil, nil, nil, nil, nil
+local cfg_other = nil
 local cfg = {}
 -- once per frame: the module's generation, the entities to add / update, the window, the events
 function O.Sync(now)
@@ -385,10 +457,12 @@ function O.Sync(now)
     end
     -- the window (the two sliders), 0.9.4b the range and the screen width
     local rw, bw = cv.ring_window:GetInt(), cv.box_window:GetInt()
+    local ow = catalogued() and cv.other_window and cv.other_window:GetInt() or nil
     O.RANGE = O.RangeHU()
     local range, vt = O.RANGE, 0
     if ranged() then vt = O.ViewTan(now) end
-    if gsa1.SetConfig and (rw ~= cfg_rings or bw ~= cfg_boxes or cfg_gen ~= O.gen or range ~= cfg_range or vt ~= cfg_vt) then
+    if gsa1.SetConfig and (rw ~= cfg_rings or bw ~= cfg_boxes or cfg_gen ~= O.gen or range ~= cfg_range or vt ~= cfg_vt or
+        ow ~= cfg_other) then
         cfg.ring_window = math.Clamp(rw, 1, num("RING_WINDOW_MAX", O.RING_WINDOW_MAX))
         cfg.box_window = math.Clamp(bw, 1, num("BOX_WINDOW_MAX", O.BOX_WINDOW_MAX))
         if ranged() then
@@ -397,9 +471,11 @@ function O.Sync(now)
         else
             cfg.range, cfg.view_tan = nil, nil
         end
+        -- 1.0.0-beta2: the third budget (feature "objects" 4)
+        cfg.other_window = ow and math.Clamp(ow, 1, num("OTHER_WINDOW_MAX", O.OTHER_WINDOW_MAX)) or nil
         local ok, err = gsa1.SetConfig(cfg)
         if ok then
-            cfg_rings, cfg_boxes, cfg_gen, cfg_range, cfg_vt = rw, bw, O.gen, range, vt
+            cfg_rings, cfg_boxes, cfg_gen, cfg_range, cfg_vt, cfg_other = rw, bw, O.gen, range, vt, ow
         elseif O.cfgError ~= tostring(err) then
             O.cfgError = tostring(err)
             O.Log("the window could not be set: %s", tostring(err))
@@ -409,8 +485,10 @@ function O.Sync(now)
     if now >= next_scan then
         next_scan = now + O.SCAN_INTERVAL
         if ents and ents.FindByClass then
-            for _, e in ipairs(ents.FindByClass("gsa1_obj_*")) do
-                if O.IsObject(e) and not O.tracked[e:EntIndex()] then O.Track(e) end
+            for _, pat in ipairs(O.CLASS_PATTERNS) do
+                for _, e in ipairs(ents.FindByClass(pat)) do
+                    if O.IsObject(e) and not O.tracked[e:EntIndex()] then O.Track(e) end
+                end
             end
         end
     end
@@ -442,15 +520,35 @@ function O.Sync(now)
     end
 end
 
--- which types this module runs (ObjectInfo.available); the others are not offered in the spawn menu
+-- the class name patterns of the objects (the 1.0 volumes are gsa1_vol_*: set 3.5's names)
+O.CLASS_PATTERNS = { "gsa1_obj_*", "gsa1_vol_*" }
+
+-- which types this module runs (ObjectInfo.available); the others are not offered in the spawn menu. 1.0.0-beta2: the SET
+-- catalogue's types (5 ..) only with feature "objects" 4 (an older module has no such type: not offered either), and the
+-- self-check line once a session (r2 section 11)
 function O.Availability()
     if not (have() and gsa1.ObjectInfo) then return end
     local info = gsa1.ObjectInfo()
     if type(info) ~= "table" then return end
+    local cat = catalogued()
+    -- (the catalogue's types are worked out again from the module's answers: a new module or disc may run them)
+    for _, r in ipairs(O.ROWS) do
+        if r.lib and r.lib > O.TYPE.ITEMBOX_AIR then O.unavailable[r.lib] = nil end
+    end
     for t = 1, tonumber(info.count) or 0 do
         local e = info[t]
         if type(e) == "table" and e.available == false then
             O.unavailable[t] = O.unavailable[t] or "its game code is not in this G-SA1 module"
+        end
+    end
+    for _, r in ipairs(O.ROWS) do
+        local t = r.lib
+        if t and t > O.TYPE.ITEMBOX_AIR then
+            if not cat then
+                O.unavailable[t] = O.unavailable[t] or "this G-SA1 module has no SET catalogue (feature objects 4)"
+            elseif type(info[t]) ~= "table" then
+                O.unavailable[t] = O.unavailable[t] or "this G-SA1 module does not know it"
+            end
         end
     end
     if list and list.GetForEdit then
@@ -458,7 +556,71 @@ function O.Availability()
         for _, c in ipairs(O.CLASSES) do
             if O.unavailable[c.type] and type(sp) == "table" then sp[c.class] = nil end
         end
+        -- a row class is offered while one of its rows runs (a rocket: plain or armed)
+        if type(sp) == "table" then
+            for cls, rows in pairs(O.ROWS_BY_CLASS) do
+                local any = false
+                for _, r in ipairs(rows) do
+                    if r.lib and not O.unavailable[r.lib] then any = true end
+                end
+                if rows[1].lib and rows[1].lib > O.TYPE.ITEMBOX_AIR and not any then sp[cls] = nil end
+            end
+        end
     end
+    O.SelfCheckCatalogue(info, cat)
+end
+
+-- the self-check line (once a session, the beta-1 lesson; r2 section 11): "objects: SET catalogue 1.0, N types (A's M
+-- available: springs, panels, volumes; B's K available: checkpoints, switches, hazards, rockets), feature objects 4"
+O.A_TYPES = { 5, 6, 7, 8, 9, 10, 11, 12, 13 }
+O.B_TYPES = { 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 }
+function O.CatalogueLine(info, cat)
+    local fv = GSA1.HasFeature and (GSA1.HasFeature("objects", 4) and 4 or GSA1.HasFeature("objects", 3) and 3 or
+        GSA1.HasFeature("objects", 2) and 2 or 1) or 0
+    if not cat then
+        return string.format("objects: SET catalogue %s not in this module (feature objects %d): only rings and item "
+            .. "boxes", tostring(O.ROWS_VERSION), fv)
+    end
+    local function avail(list)
+        local n = 0
+        for _, t in ipairs(list) do
+            if type(info[t]) == "table" and info[t].available ~= false and not O.unavailable[t] then n = n + 1 end
+        end
+        return n
+    end
+    return string.format("objects: SET catalogue %s, %d types (A's %d available: springs, panels, volumes; B's %d "
+        .. "available: checkpoints, switches, hazards, rockets), feature objects %d", tostring(O.ROWS_VERSION),
+        tonumber(info.count) or 0, avail(O.A_TYPES), avail(O.B_TYPES), fv)
+end
+function O.SelfCheckCatalogue(info, cat)
+    if O.catalogueSaid then return end
+    O.catalogueSaid = true
+    O.catalogueLine = O.CatalogueLine(info, cat)
+    if GSA1.Log then GSA1.Log("objects", "%s", O.catalogueLine) end
+end
+
+-- the first record of each row class placed, and the first one the game made (EVENT_SPAWNED in this client's world):
+-- "objects: <class> ready (row R, libsa1 type T)" (r2 section 11: the first spring or panel)
+O.placedSaid, O.readySaid = O.placedSaid or {}, O.readySaid or {}
+function O.SayPlaced(ent, d)
+    local cls = ent.GetClass and ent:GetClass() or "?"
+    if O.placedSaid[cls] then return end
+    O.placedSaid[cls] = true
+    if GSA1.Log then
+        GSA1.Log("objects", "%s placed in the game (row %d, libsa1 type %d)", cls, d.row and d.row.id or 0, d.type or 0)
+    end
+end
+function O.SayReady(e)
+    local rec = O.tracked[tonumber(e.user) or 0]
+    local ent = rec and rec.ent
+    if not (ent and IsValid(ent)) then return end
+    local cls = ent:GetClass()
+    local c = O.BY_CLASS[cls]
+    if O.readySaid[cls] or not (c and c.row) then return end     -- (no description made for a ring's events)
+    local d = O.Describe(ent)
+    if (d.type or 0) <= O.TYPE.ITEMBOX_AIR then return end
+    O.readySaid[cls] = true
+    if GSA1.Log then GSA1.Log("objects", "%s ready (row %d, libsa1 type %d)", cls, d.row.id, tonumber(e.type) or d.type) end
 end
 
 local said = {}
@@ -468,6 +630,9 @@ function O.SayUnavailable(t, why)
     local title = "this object"
     for _, c in ipairs(O.CLASSES) do
         if c.type == t then title = c.title break end
+    end
+    for _, r in ipairs(O.ROWS) do
+        if r.lib == t then title = r.title break end
     end
     if GSA1.Chat then GSA1.Chat("%s cannot run with this G-SA1 module: %s", title, tostring(why)) end
     O.Log("%s cannot run with this module: %s", title, tostring(why))
@@ -485,6 +650,9 @@ end
 function O.SendEvent(C, e)
     if not C or e.character ~= C.id then return false end    -- another world (a follower's, 0.9.6)
     local kind, EV = e.kind, O.EV
+    -- 1.0.0-beta2: the catalogue's types report nothing here (a checkpoint's BROKEN is its USED, lit for this character
+    -- only: the host state's, feat/*_objstate.lua; a switch press goes through O.SendSwitch)
+    if (tonumber(e.type) or 0) > O.TYPE.ITEMBOX_AIR then return false end
     if kind == EV.GONE and e.type == O.TYPE.ITEMBOX then kind = EV.BROKEN end   -- (a ground box ends as its base)
     if kind ~= EV.GONE and kind ~= EV.BROKEN and kind ~= EV.USERBITS then return false end
     local idx = tonumber(e.user) or 0
@@ -513,6 +681,34 @@ function O.SendEvent(C, e)
     return true
 end
 
+-- 1.0.0-beta2 (plan 3.4: the server's gsa1_obj_ev gains one report, a switch pressed, checked as a touch like a box's):
+-- the local character C pressed switch entity ent (on: its id's flag now on or off); touch = where C was (a Vector, the
+-- character's position at the press), age = seconds since, cause = O.CAUSE.* (BODY standing on it; PROJECTILE E-102's
+-- lock-on). The caller is the host state (feat/*_objstate.lua, which reads the flags); true when sent
+function O.SendSwitch(C, ent, on, touch, age, cause, att)
+    if not (C and IsValid(ent) and O.IsObject(ent)) then return false end
+    local rec = O.tracked[ent:EntIndex()]
+    local d = O.Describe(ent)
+    if not rec or d.type ~= O.TYPE.O_SWITCH or not cv.on:GetBool() then return false end
+    if not server_ok() then return false end
+    touch = touch or (C.drawPos or ent:GetPos())
+    cause = math.Clamp(math.floor(tonumber(cause) or O.CAUSE.BODY), 0, 3)
+    net.Start(O.NET.EV)
+    net.WriteUInt(ent:EntIndex(), 16)
+    net.WriteUInt(0, 8)
+    net.WriteUInt(O.EV.TOGGLE, 3)
+    net.WriteUInt(on and 1 or 0, 8)
+    net.WriteFloat(math.Clamp(tonumber(age) or 0, 0, O.MAX_AGE))
+    net.WriteVector(Vector(touch))
+    net.WriteUInt(cause, 2)
+    net.WriteVector(Vector(att or touch))
+    net.SendToServer()
+    O.stats.sent = O.stats.sent + 1
+    O.Log("%s: switch %d pressed (%s, cause %s)", C.title or "?", ent:EntIndex(), on and "on" or "off",
+        O.CAUSE_NAME[cause] or "?")
+    return true
+end
+
 -- every event since the last call (the local character's go to the server)
 function O.PollEvents(C)
     if not (have() and gsa1.SetEvents) then return 0 end
@@ -524,6 +720,7 @@ function O.PollEvents(C)
         if type(e) == "table" then
             O.stats.events = O.stats.events + 1
             if V and V.OnEvent and C and e.character == C.id then V.OnEvent(e) end   -- (the picture goes at once)
+            if C and e.character == C.id and e.kind == (O.EV.SPAWNED or 1) then O.SayReady(e) end
             O.SendEvent(C, e)
         end
     end
@@ -839,14 +1036,47 @@ local function contents_combo(panel)
     return combo
 end
 
+-- the page's extra rows (O.Page, before "Known limits"): every GSA1ObjectsPageExtra listener, each under pcall, in the
+-- order of their ids; returns how many ran
+O.PAGE_HOOK = "GSA1ObjectsPageExtra"
+function O.PageExtra(panel)
+    local t = hook and hook.GetTable and hook.GetTable() or nil
+    local hooks = type(t) == "table" and t[O.PAGE_HOOK] or nil
+    if type(hooks) ~= "table" then
+        -- (no hook table to walk: one hook.Run for all of them)
+        if not (hook and hook.GetTable) and hook and hook.Run then
+            local ok, err = pcall(hook.Run, O.PAGE_HOOK, panel)
+            if not ok then O.Log("the Objects page: an extra row failed: %s", tostring(err)) end
+        end
+        return 0
+    end
+    local ids = {}
+    for id, fn in pairs(hooks) do
+        if type(fn) == "function" then ids[#ids + 1] = id end
+    end
+    table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
+    local n = 0
+    for _, id in ipairs(ids) do
+        local ok, err = pcall(hooks[id], panel)
+        n = n + 1
+        if not ok then
+            if panel and panel.Help then panel:Help("(" .. tostring(id) .. " could not add its rows: " .. tostring(err) .. ")") end
+            O.Log("the Objects page: %s could not add its rows: %s", tostring(id), tostring(err))
+        end
+    end
+    return n
+end
+
 function O.Page(panel)
-    panel:Help("Rings and item boxes you place from Q menu > Entities > G-SA1: a Ring, a Ring line, a Ring circle, an Item "
-        .. "Box and an Item Box (Air). Your character's own Sonic Adventure code collects and breaks them, so the sounds, "
-        .. "the sparkle, the ring counter, the items and their pictures are the game's. In multiplayer they are shared: a "
-        .. "ring one player takes, or a box one breaks, is gone (or broken) for everyone.")
-    panel:CheckBox("Rings and item boxes in your game", "gsa1_set")
+    panel:Help("The objects you place from the spawn menu's G-SA1 tab (or Q menu > Entities > G-SA1): rings, ring lines and "
+        .. "circles, item boxes, and from 1.0 springs, dash and jump panels, invisible walls and boxes, checkpoints, "
+        .. "switches, spikes, iron balls and rockets. Your character's own Sonic Adventure code runs them, so the sounds, "
+        .. "the sparkle, the ring counter, the items and their pictures are the game's. In multiplayer rings and boxes are "
+        .. "shared: a ring one player takes, or a box one breaks, is gone (or broken) for everyone. Right-click an object > "
+        .. "Characters chooses which characters it is there for.")
+    panel:CheckBox("G-SA1 objects in your game", "gsa1_set")
     panel:ControlHelp("Off: the G-SA1 objects on the map are left out of your character's game (nothing is taken or "
-        .. "broken by you).")
+        .. "broken by you, no spring or panel moves you).")
     panel:CheckBox("Draw rings and item boxes (also in first person, whatever 'Effects' says)", "gsa1_set_draw")
     panel:ControlHelp("Off: they still work, but you do not see them.")
     -- 0.9.4b: Distance (objects2_plan.md section 7; owner answer O1: up to the game's far plane)
@@ -872,6 +1102,12 @@ function O.Page(panel)
     panel:NumSlider("Item boxes the game handles at once", "gsa1_set_box_window", 4, boxmax, 0)
     panel:ControlHelp("The same for item boxes; above " .. boxmax .. " the game's collision list would start dropping "
         .. "boxes.")
+    -- 1.0.0-beta2 (plan 9): the third budget
+    local othermax = math.min(O.OTHER_WINDOW_MAX, num("OTHER_WINDOW_MAX", O.OTHER_WINDOW_MAX))
+    panel:NumSlider("Other objects the game handles at once", "gsa1_set_other_window", O.OTHER_WINDOW_MIN, othermax, 0)
+    panel:ControlHelp("Springs, panels, invisible walls, checkpoints, switches, hazards and rockets around you, the nearest "
+        .. "first. Spikes and iron balls count more than one. Raise it if far objects of a big level start late; lower "
+        .. "it if many of them cost frame rate. Only with a G-SA1 module that has them.")
     -- Pictures (the real objects from your disc: feat/cl_objview.lua)
     panel:Help("Pictures")
     panel:CheckBox("Show the real rings and item boxes when you have no character", "gsa1_set_view")
@@ -922,6 +1158,10 @@ function O.Page(panel)
     panel:NumSlider("Most G-SA1 objects per player", "sbox_maxgsa1_objects", 0, 5000, 0)
     panel:Button("Reset G-SA1 objects", "gsa1_sv_set_reset")
     panel:ControlHelp("Every taken ring and broken box back at once (admins and the server's host).")
+    -- 1.0.0-beta2 (the design gsa1_100_b2.md M-5): other features' rows of this page, from their own files:
+    -- hook.Add("GSA1ObjectsPageExtra", id, function(panel) ... end) (b2-o-state's checkpoint and switch rows). Each listener
+    -- runs on its own (an error is shown on the page and logged, the page goes on); return nothing
+    O.PageExtra(panel)
     panel:Help("Known limits: rings and boxes appear within the distance above (the game's own way) and, if you like, "
         .. "as pictures beyond it. They can still disappear high above or behind the game's camera, and in first person "
         .. "(fixed with the host camera in 0.9.5).")

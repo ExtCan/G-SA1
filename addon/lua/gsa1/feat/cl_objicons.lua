@@ -145,6 +145,17 @@ end
 function I.Classes()
     local out = {}
     for _, c in ipairs(O.CLASSES) do out[#out + 1] = c.class end
+    -- 1.0.0-beta2: the row classes whose type has a showcase in this build (feat/cl_objview.lua V.RowPictured: springs,
+    -- panels, checkpoints, hazards, rockets; never the invisible volumes), drawn with their row's defaults
+    local V = GSA1.ObjView
+    if V and V.RowPictured and O.ROW_CLASSES then
+        for _, cls in ipairs(O.ROW_CLASSES) do
+            local c = O.BY_CLASS[cls]
+            if c and c.row and not c.row.volume and c.type and c.type > O.TYPE.ITEMBOX_AIR and V.RowPictured(c.type) then
+                out[#out + 1] = cls
+            end
+        end
+    end
     return out
 end
 
@@ -372,6 +383,12 @@ function I.Instances(class)
         if not places then return nil end
         local D = need(T.RING, 0)
         for i, p in ipairs(places) do out[i] = { D = D, pos = p.off, r = I.RING_R } end
+    elseif c.row and c.type > T.ITEMBOX_AIR then
+        -- 1.0.0-beta2: a row class: one copy of its type with the row's defaults (feat/sh_objects.lua O.RowDefaultValues)
+        if c.row.volume or not (V.NeedRow and V.RowPictured and V.RowPictured(c.type)) then return nil end
+        local D = V.NeedRow(c.type, O.RowDefaultValues(c.row), c.row, 1)
+        D.anchor = D.anchor or Vector(0, 0, 0)
+        out[1] = { D = D, pos = Vector(0, 0, 0) }
     else
         out[1] = { D = need(c.type, contents()), pos = Vector(0, 0, 0) }
     end

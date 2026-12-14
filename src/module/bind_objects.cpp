@@ -4,7 +4,13 @@
 // of this client. The core is src/core/objects.{hpp,cpp} (records, the line layout, the registry); the addon's side is
 // feat/{sh,cl,sv}_objects.lua and the entities addon/lua/entities/gsa1_*.lua.
 //
-// Lua API (feature version 3 since 0.9.4b: SetConfig's range and view_tan, SetLive, the OBJECTS limits of the range;
+// Lua API (feature version 4 since 1.0.0-beta2, with libsa1's SA1_API_SET_CATALOGUE (sadc docs/research/gsa1_100_set.md
+// 11.3, frozen): the SET catalogue's types 5 .. 28 (gsa1.OBJECTS.C_CUBE .. ROCKET_VS; available as libsa1 says), SetAdd's
+// 9th and SetUpdate's 7th argument opts = {wx =, wy =, wz =, kinds =} (the raw rotation words 0..65535 of the axes the type
+// reads as words, the characters' mask 0..0x1FF, 0 = all; omitted: none), a point type's params (the rockets' target)
+// RELATIVE to pos in HU, SetConfig's other_window (the third budget), ObjectInfo's raw_axes / raw_max / scl_kind / mirror /
+// range_kind / param_int / param_min / param_max / heap / heap_arm / land, BROKEN as the catalogue's USED (the
+// checkpoint lit); version 3 since 0.9.4b: SetConfig's range and view_tan, SetLive, the OBJECTS limits of the range;
 // version 2 = 0.9.4.1: lines and circles of up to 128 rings, a circle made of several records, a record index 0..127;
 // version 1 = 0.9.4; GSA1.HasFeature("objects", 3)). Units: Hammer units and degrees.
 //   gsa1.ObjectInfo([out]) -> out {count = 4, [type] = {type, name, exec, available, range (HU), states, budget, cls,
@@ -80,6 +86,10 @@ namespace ob = gsa1::objects;
 namespace {
 
 ob::Registry g_reg;
+// 1.0.0-beta2: per type, whether its params are a point (libsa1's SA1_SCL_POINT), asked once per context (0 unknown, 1 no,
+// 2 yes)
+uint8_t g_point[ob::kMaxType + 1] = {0};
+const void *g_point_ctx = nullptr;
 // the window the addon asked for (given again to a new context)
 bool g_cfg_set = false;
 sa1_set_config g_cfg;
@@ -166,12 +176,70 @@ int not_ready(ILuaBase *L)
     return push_nil_msg(L, "G-SA1 is not initialised (the disc is not loaded yet)", "not_ready");
 }
 
+// 1.0.0-beta2: whether type's params are a point (libsa1's SA1_SCL_POINT: the rockets' target), asked once per context
+bool scl_point_of(sa1_context *ctx, uint32_t type)
+{
+#if defined(SA1_API_SET_CATALOGUE)
+    if (!ctx || type == 0 || type > ob::kMaxType) {
+        return false;
+    }
+    if (g_point_ctx != ctx) {
+        std::memset(g_point, 0, sizeof g_point);
+        g_point_ctx = ctx;
+    }
+    if (g_point[type] == 0) {
+        sa1_object_info oi;
+        std::memset(&oi, 0, sizeof oi);
+        oi.struct_size = sizeof oi;
+        g_point[type] = (sa1_object_info_get(ctx, type, &oi) == SA1_OK && oi.scl_kind == SA1_SCL_POINT) ? 2 : 1;
+    }
+    return g_point[type] == 2;
+#else
+    (void)ctx;
+    (void)type;
+    return false;
+#endif
+}
+
+// 1.0.0-beta2: opts = {wx =, wy =, wz =, kinds =} at stack index i (nil / none: no words, every kind) -> d
+bool opts_args(ILuaBase *L, int i, ob::Desc &d)
+{
+    d.words_set = 0;
+    d.words[0] = d.words[1] = d.words[2] = 0;
+    d.kinds = 0;
+    if (L->IsType(i, LT::Nil) || L->IsType(i, LT::None)) {
+        return true;
+    }
+    if (!L->IsType(i, LT::Table)) {
+        return false;
+    }
+    int t = absidx(L, i);
+    static const char *const names[3] = {"wx", "wy", "wz"};
+    double v = 0.0;
+    for (int k = 0; k < 3; k++) {
+        if (raw_get_number(L, t, names[k], v)) {
+            if (!(v >= 0.0 && v <= 65535.0) || std::floor(v) != v) {
+                return false;
+            }
+            d.words[k] = (uint16_t)v;
+            d.words_set |= 1u << k;
+        }
+    }
+    if (raw_get_number(L, t, "kinds", v)) {
+        if (!(v >= 0.0 && v <= (double)ob::kKindsAll) || std::floor(v) != v) {
+            return false;
+        }
+        d.kinds = (uint32_t)v;
+    }
+    return true;
+}
+
 // type, pos, ang, p1, p2, p3 at stack index i (i, i+1, ...) -> d
 bool desc_args(ILuaBase *L, int i, ob::Desc &d)
 {
     int32_t type = 0;
     double p = 0.0;
-    if (!arg_int(L, i, type, 1, 4) || !arg_vector(L, i + 1, d.pos) || !arg_angle(L, i + 2, d.ang)) {
+    if (!arg_int(L, i, type, 1, (double)ob::kMaxType) || !arg_vector(L, i + 1, d.pos) || !arg_angle(L, i + 2, d.ang)) {
         return false;
     }
     d.type = (uint32_t)type;
@@ -216,12 +284,30 @@ GSA1_FN(gsa1_objects_ObjectInfo)
         raw_num(LUA, e, "budget", oi.budget);
         raw_num(LUA, e, "cls", oi.cls);
         raw_num(LUA, e, "rotation", oi.rotation_order);
+#if defined(SA1_API_SET_CATALOGUE)
+        // 1.0.0-beta2: the catalogue's fields (libsa1 fills them: its sa1_object_info is this header's)
+        raw_num(LUA, e, "raw_axes", oi.raw_axes);
+        raw_num(LUA, e, "raw_max_x", oi.raw_max[0]);
+        raw_num(LUA, e, "raw_max_y", oi.raw_max[1]);
+        raw_num(LUA, e, "raw_max_z", oi.raw_max[2]);
+        raw_num(LUA, e, "scl_kind", oi.scl_kind);
+        raw_num(LUA, e, "mirror", oi.mirror);
+        raw_num(LUA, e, "range_kind", oi.range_kind);
+        raw_num(LUA, e, "param_int", oi.param_int);
+        for (int k = 0; k < 3; k++) {
+            raw_num(LUA, e, k == 0 ? "param_min_x" : k == 1 ? "param_min_y" : "param_min_z", oi.param_min[k]);
+            raw_num(LUA, e, k == 0 ? "param_max_x" : k == 1 ? "param_max_y" : "param_max_z", oi.param_max[k]);
+        }
+        raw_num(LUA, e, "heap", oi.heap);
+        raw_num(LUA, e, "heap_arm", oi.heap_arm);
+        raw_num(LUA, e, "land", oi.land);
+#endif
         LUA->Pop();
     }
     return 1;
 }
 
-// gsa1.SetAdd(type, pos, ang, p1, p2, p3, user [, state]) -> id | nil, message, code
+// gsa1.SetAdd(type, pos, ang, p1, p2, p3, user [, state [, opts]]) -> id | nil, message, code
 GSA1_FN(gsa1_objects_SetAdd)
 {
     ob::Desc d;
@@ -229,13 +315,15 @@ GSA1_FN(gsa1_objects_SetAdd)
     int32_t state = SA1_SET_STATE_PRESENT;
     if (!desc_args(LUA, 1, d) || !arg_number(LUA, 7, user) || user < 0.0 || user > 4294967295.0 ||
         std::floor(user) != user ||
-        (!LUA->IsType(8, LT::Nil) && !LUA->IsType(8, LT::None) && !arg_int(LUA, 8, state, 0, 3))) {
-        return push_nil_msg(LUA, "SetAdd(type 1..4, pos, ang, p1, p2, p3, user [, state])", "bad_argument");
+        (!LUA->IsType(8, LT::Nil) && !LUA->IsType(8, LT::None) && !arg_int(LUA, 8, state, 0, 3)) || !opts_args(LUA, 9, d)) {
+        return push_nil_msg(LUA, "SetAdd(type 1..64, pos, ang, p1, p2, p3, user [, state [, {wx =, wy =, wz = 0..65535, "
+                                 "kinds = 0..511}]])", "bad_argument");
     }
     sa1_context *ctx = ready_ctx();
     if (!ctx) {
         return not_ready(LUA);
     }
+    d.scl_point = scl_point_of(ctx, d.type);
     LibSink sink(ctx);
     uint32_t id = 0;
     std::string err;
@@ -247,12 +335,18 @@ GSA1_FN(gsa1_objects_SetAdd)
     return 1;
 }
 
-// gsa1.SetUpdate(id, pos, ang, p1, p2, p3) -> true | nil, message, code
+// gsa1.SetUpdate(id, pos, ang, p1, p2, p3 [, opts]) -> true | nil, message, code (opts replaced: omitted = none)
 GSA1_FN(gsa1_objects_SetUpdate)
 {
     int32_t id = 0;
     if (!arg_int(LUA, 1, id, 1, 16777215.0)) {
         return push_nil_msg(LUA, "SetUpdate(id, pos, ang, p1, p2, p3)", "bad_argument");
+    }
+    // 1.0.0-beta2: the opts first (bad opts are "bad_argument" with or without the disc, as SetAdd's)
+    ob::Desc od;
+    if (!opts_args(LUA, 7, od)) {
+        return push_nil_msg(LUA, "SetUpdate(id, pos, ang, p1, p2, p3 [, {wx =, wy =, wz = 0..65535, kinds = 0..511}])",
+                            "bad_argument");
     }
     sa1_context *ctx = ready_ctx();
     if (!ctx) {
@@ -277,6 +371,10 @@ GSA1_FN(gsa1_objects_SetUpdate)
             return push_nil_msg(LUA, "SetUpdate(id, pos, ang, p1, p2, p3)", "bad_argument");
         }
     }
+    d.words_set = od.words_set;
+    std::memcpy(d.words, od.words, sizeof d.words);
+    d.kinds = od.kinds;
+    d.scl_point = scl_point_of(ctx, d.type);
     LibSink sink(ctx);
     std::string err;
     sa1_status st = g_reg.update((uint32_t)id, d, sink, err);
@@ -399,6 +497,17 @@ GSA1_FN(gsa1_objects_SetConfig)
                                 "bad_argument");
         }
         c.view_tan = (float)std::max(0.700, std::min((double)SA1_SET_VIEW_TAN_MAX, v));
+    }
+#endif
+#if defined(SA1_API_SET_CATALOGUE)
+    // 1.0.0-beta2: the third budget (the CCL list 4 objects: springs, panels, volumes, ...), 1..SA1_SET_OTHER_WINDOW_MAX
+    if (raw_get_number(LUA, t, "other_window", v)) {
+        if (std::floor(v) < 1.0 || std::floor(v) > (double)SA1_SET_OTHER_WINDOW_MAX) {
+            return push_nil_msg(LUA, gsa1::format("SetConfig: other_window %g is outside 1..%u", v,
+                                             (unsigned)SA1_SET_OTHER_WINDOW_MAX),
+                                "bad_argument");
+        }
+        c.other_window = (uint32_t)std::floor(v);
     }
 #endif
     // (a libsa1 before round 0.9.4b: range and view_tan are not in its sa1_set_config and are ignored here)
@@ -625,6 +734,47 @@ void objects_open(ILuaBase *L, int t)
     raw_num(L, c, "CAPACITY_SET_HEAP", SA1_CAPACITY_SET_HEAP);
     raw_num(L, c, "RANGE", 400.0 * 4.0);     // HU: the spawner's 400 SA1 units
     raw_num(L, c, "HU_PER_UNIT", g_reg.hu_per_unit);
+    raw_num(L, c, "MAX_TYPE", ob::kMaxType);
+#if defined(SA1_API_SET_CATALOGUE)
+    // 1.0.0-beta2: the SET catalogue 1.0 (libsa1.h "SET catalogue 1.0")
+    raw_num(L, c, "CATALOGUE", SA1_API_SET_CATALOGUE);
+    raw_num(L, c, "TYPE_COUNT", SA1_OBJTYPE_COUNT);
+    raw_num(L, c, "C_CUBE", SA1_OBJTYPE_C_CUBE);
+    raw_num(L, c, "C_CYLINDER", SA1_OBJTYPE_C_CYLINDER);
+    raw_num(L, c, "C_SPHERE", SA1_OBJTYPE_C_SPHERE);
+    raw_num(L, c, "WALL", SA1_OBJTYPE_WALL);
+    raw_num(L, c, "SPRING", SA1_OBJTYPE_SPRING);
+    raw_num(L, c, "SPRINGB", SA1_OBJTYPE_SPRINGB);
+    raw_num(L, c, "O_SPRING_H", SA1_OBJTYPE_O_SPRING_H);
+    raw_num(L, c, "O_AXPNL", SA1_OBJTYPE_O_AXPNL);
+    raw_num(L, c, "O_JPANEL", SA1_OBJTYPE_O_JPANEL);
+    raw_num(L, c, "O_SAVE_POINT", SA1_OBJTYPE_O_SAVE_POINT);
+    raw_num(L, c, "O_SWITCH", SA1_OBJTYPE_O_SWITCH);
+    raw_num(L, c, "O_LINE_RING", SA1_OBJTYPE_O_LINE_RING);
+    raw_num(L, c, "O_LINE_RING_V", SA1_OBJTYPE_O_LINE_RING_V);
+    raw_num(L, c, "O_TOGE", SA1_OBJTYPE_O_TOGE);
+    raw_num(L, c, "O_IRONB", SA1_OBJTYPE_O_IRONB);
+    raw_num(L, c, "O_FEBJG", SA1_OBJTYPE_O_FEBJG);
+    raw_num(L, c, "ROCKET_H", SA1_OBJTYPE_ROCKET_H);
+    raw_num(L, c, "ROCKET_V", SA1_OBJTYPE_ROCKET_V);
+    raw_num(L, c, "ROCKET_HS", SA1_OBJTYPE_ROCKET_HS);
+    raw_num(L, c, "ROCKET_VS", SA1_OBJTYPE_ROCKET_VS);
+    raw_num(L, c, "REC_RAW_X", SA1_SET_REC_RAW_X);
+    raw_num(L, c, "REC_RAW_Y", SA1_SET_REC_RAW_Y);
+    raw_num(L, c, "REC_RAW_Z", SA1_SET_REC_RAW_Z);
+    raw_num(L, c, "SCL_GAME", SA1_SCL_GAME);
+    raw_num(L, c, "SCL_POINT", SA1_SCL_POINT);
+    raw_num(L, c, "BUDGET_RING", SA1_SET_BUDGET_RING);
+    raw_num(L, c, "BUDGET_BOX", SA1_SET_BUDGET_BOX);
+    raw_num(L, c, "BUDGET_OTHER", SA1_SET_BUDGET_OTHER);
+    raw_num(L, c, "BUDGET_NONE", SA1_SET_BUDGET_NONE);
+    raw_num(L, c, "STATE_USED", SA1_SET_STATE_USED);
+    raw_num(L, c, "OTHER_WINDOW_MAX", SA1_SET_OTHER_WINDOW_MAX);
+    raw_num(L, c, "OTHER_WINDOW_DEFAULT", 64);
+    raw_num(L, c, "LAND_MAX", SA1_SET_LAND_MAX);
+    raw_num(L, c, "HOST_BOARD_ON", SA1_OBJTYPE_HOST_BOARD_ON);
+    raw_num(L, c, "HOST_BOARD_OFF", SA1_OBJTYPE_HOST_BOARD_OFF);
+#endif
 #if defined(SA1_API_SET_RANGE)
     // 0.9.4b: the spawner's range (owner answer O1: up to the far plane, 12,000 HU) and the displays' half view
     raw_num(L, c, "RANGE_MIN_HU", (double)SA1_SET_RANGE_MIN * g_reg.hu_per_unit);
@@ -646,6 +796,7 @@ void objects_open(ILuaBase *L, int t)
 void objects_shutdown()
 {
     g_reg.forget();
+    g_point_ctx = nullptr;
     g_rec_user.clear();
     g_rec_gen = g_reg.generation();
     g_cfg_ctx = nullptr;
@@ -673,5 +824,11 @@ const gsa1::FeatureFn k_objects_fns[] = {
 
 }  // namespace
 
+// version 4 (1.0.0-beta2, with libsa1's SA1_API_SET_CATALOGUE): the SET catalogue (the header comment); version 3 (0.9.4b);
+// the versions are cumulative: a libsa1 without the catalogue stays 3
+#if defined(SA1_API_SET_CATALOGUE)
+GSA1_FEATURE(objects, 4, k_objects_fns, objects_open, objects_close, gsa1::kCloseDefault);
+#else
 GSA1_FEATURE(objects, 3, k_objects_fns, objects_open, objects_close, gsa1::kCloseDefault);
+#endif
 GSA1_FEATURE_ON_SHUTDOWN(objects, objects_shutdown);

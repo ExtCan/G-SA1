@@ -164,6 +164,14 @@ public:
     // ends the game's music in the mixer - the jingle (its end: SA1_AUDIO_JINGLE_END_HOST) and the music stop flag - and
     // every sound (sa1_audio_mixer_stop(mixer, 0)); false when the banks are not open
     bool end_music();
+    // 1.0.0-beta2 (feature "cast" 1, the silent switch of stepped frames: sadc docs/research/gsa1_100_photo.md 4.12, 8.2): does this
+    // event start a sound that LASTS (one that plays until it is stopped or refreshed: a KEEP cue - the game sends it again every
+    // frame it lasts - or a tone with a looping layer, sa1_audio_sound.loops)? A one-shot (a PLAY cue of a non-looping tone, a voice)
+    // is not. Session::admit_sound keeps lasting sounds of a silent character and drops its one-shots. On the mixer's thread (the Lua
+    // thread); the first ask of a tone decodes it, as its first play would. false when the banks are not open (then nothing plays
+    // anyway) or the event is no SA1_EVENT_SOUND. can_tell_loops: the banks are open, so the answer is libsa1's
+    bool sound_lasts(const sa1_event &e) const;
+    bool can_tell_loops() const { return cur_.audio != nullptr; }
     // 0.9.4a: stage rules (above). has_stage_rules: this libsa1 has them (SA1_AUDIO_HAS_STAGE_RULES). set_stage_rule
     // records the rule of `slot` for character id (> 0; r.stage -1 clears the slot) and applies it to the mixer when there
     // is one (otherwise at the next install); false: a bad id or slot, no stage rules, or the mixer refused it (then

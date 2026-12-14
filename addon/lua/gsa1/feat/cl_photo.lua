@@ -12,6 +12,11 @@
 -- file's own code ends photo mode for the session and leaves the ticks running [RP.11].
 -- Not frozen: one comparison in each of about 15 seams and wraps, no module call, no garbage, no ConVar. No state is kept in a ConVar, so a crash or a map change cannot leave anything frozen on this side.
 -- UNVERIFIED, only the game can show: photo099d.md section 14 and the owner's checklist.
+-- 1.0.0-beta2 (sadc docs/research/gsa1_100_photo.md 4.1, 4.2, 7.0, 7.2; gsa1_100_b2.md 4.2 b2-cast): THE CAST'S SEAMS, each changing nothing while nobody sets it (feat/cl_cast.lua sets them; it loads before this file,
+-- so every seam is looked up at its call): GSA1.PhotoHolds(C) (held / ticks / one tick of a given dt: the gate of cl_character.lua's tick), P.Release and P.StepOnce, P.HeldTime for P.ShiftClocks (only the time you
+-- were held, less the stepped time), P.CastBind first in the GSA1.BindOverride wrap (the number binds, the orbit's wheel), P.CastThink in think_body (L, M and the D-pad), P.CastTick in the GSA1.FollowersThink wrap
+-- (the cast's worlds after your own tick), P.CastView in the GSA1.ViewOverride wrap (the orbit eye), P.CastMouse and P.CastCmd (the orbit's mouse, the driven member's user command), P.CamHeld (the free camera holds
+-- while a member is driven), GSA1.PhotoPaused (the sound output plays while a character is Live), the hooks GSA1PhotoStarted(now) and GSA1PhotoEnding(why), GSA1PhotoPageExtra(panel) at the end of the page.
 GSA1 = GSA1 or {}
 local P = GSA1.Photo
 if not P then error("gsa1/feat/sh_photo.lua did not load: photo mode needs it") end
@@ -41,6 +46,53 @@ function P.FreeCam() return P.state == "on" and GSA1.Char ~= nil end
 function GSA1.PhotoNoShadow() return P.state ~= "off" and cv.shadows ~= nil and cv.shadows:GetBool() end
 function GSA1.PhotoHoldsMusic() return P.state ~= "off" and cv.jukebox ~= nil and not cv.jukebox:GetBool() end
 local frozen = GSA1.PhotoFrozen
+
+-- 1.0.0-beta2: who photo mode holds. GSA1.PhotoHolds(C) -> true: held (no call at all, 0.9.9d's freeze); false: it ticks as always (Live or driven in photo mode: P.Release); a number: ONE tick of that dt now,
+-- then held again (P.StepOnce: Advance one frame). Off: false for everyone. P.HeldTime(now): the time you were held this session, less the stepped time (what P.ShiftClocks moves the wall clocks by)
+P.released, P.stepOnce = P.released or {}, P.stepOnce or {}
+P.liveTime, P.liveSince, P.stepped = P.liveTime or 0, P.liveSince or nil, P.stepped or 0
+function GSA1.PhotoHolds(C)
+    if P.state == "off" then return false end
+    local s = C and P.stepOnce[C]
+    if s then
+        P.stepOnce[C] = nil
+        return s
+    end
+    if C and P.released[C] then return false end
+    return true
+end
+function P.Release(C, on, now)
+    if not C then return end
+    now = now or SysTime()
+    local was = P.released[C] == true
+    on = on and true or nil
+    P.released[C] = on
+    if C == GSA1.Char and (on == true) ~= was then
+        if on then
+            P.liveSince = now
+        elseif P.liveSince then
+            P.liveTime, P.liveSince = P.liveTime + (now - P.liveSince), nil
+        end
+    end
+end
+function P.StepOnce(C, dt)
+    if not C or type(dt) ~= "number" or dt <= 0 then return end
+    P.stepOnce[C] = dt
+    if C == GSA1.Char then P.stepped = P.stepped + dt end
+end
+function P.HeldTime(now)
+    local live = P.liveTime + (P.liveSince and (now - P.liveSince) or 0)
+    return math.max(0, now - (P.t0 or now) - live - P.stepped)
+end
+-- the sound output: paused while frozen, unless a character of yours is Live or driven (the cast's own sounds, gsa1_photo_cast_sounds)
+function GSA1.PhotoPaused()
+    if P.state == "off" then return false end
+    return not (next(P.released) ~= nil or (P.AnyLive and P.AnyLive()))
+end
+local function run_hook(name, ...)
+    local ok, err = pcall(hook.Run, name, ...)
+    if not ok then log("%s: %s", name, tostring(err)) end
+end
 
 -- the wall clocks moved on by the freeze's length (3.5) --------------------------------------------------------------------------------------------------------
 local function shift(t, k, s)
@@ -163,18 +215,22 @@ local function start(now)
     P.keys, P.moveF, P.moveS = P.lastButtons, 0, 0
     P.viewFrame = FrameNumber()
     P.fpsBefore = 1 / math.max(P.avgDt, 1e-3)
+    P.released, P.stepOnce, P.liveTime, P.liveSince, P.stepped = {}, {}, 0, nil, 0
     local C = GSA1.Char
     log("frozen at (%.0f %.0f %.0f), action %s, %d followers", C and C.drawPos.x or 0, C and C.drawPos.y or 0, C and C.drawPos.z or 0, tostring(C and C.state and C.state.action or "-"), Fo and #Fo.list or 0)
+    run_hook("GSA1PhotoStarted", now)
 end
 
 local function ended_log(now, why)
     local t = now - (P.t0 or now)
-    log("frozen %.1f s, %d followers, %.1f fps; %.1f fps before; ended by %s", t, Fo and #Fo.list or 0, (P.frames or 0) / math.max(t, 1e-3), P.fpsBefore or 0, tostring(why))
+    local cast = P.CastCounts and P.CastCounts() or ""
+    log("frozen %.1f s, %d followers%s, %.1f fps; %.1f fps before; ended by %s", t, Fo and #Fo.list or 0, cast, (P.frames or 0) / math.max(t, 1e-3), P.fpsBefore or 0, tostring(why))
 end
 
 -- the one way to off: what waited for the end goes on
 local function to_off()
     P.state = "off"
+    P.released, P.stepOnce, P.liveSince = {}, {}, nil
     shadows_think()
     if B and P.boxes[1] and P.prevOnBox then
         local q = P.boxes
@@ -191,8 +247,9 @@ end
 
 local function thaw(now, why)
     P.state, P.thawFrames, P.realView = "thaw", 0, false
-    P.ShiftClocks(now - (P.t0 or now))
+    P.ShiftClocks(P.HeldTime(now))
     ended_log(now, why)
+    run_hook("GSA1PhotoEnding", why)
     -- [RP.3] what is down now and was not at the freeze: no press for the game
     P.heldMask = band(P.lastButtons, bnot(P.frozenButtons))
     P.padMask = band(P.lastPad, bnot(P.frozenPad))
@@ -205,8 +262,9 @@ function P.EndNow(why)
     local now = SysTime()
     local was = P.state
     if was == "on" then
-        P.ShiftClocks(now - (P.t0 or now))
+        P.ShiftClocks(P.HeldTime(now))
         ended_log(now, why)
+        run_hook("GSA1PhotoEnding", why)
     end
     local v = GSA1.view
     if v then v.frame = -1e9 end
@@ -220,6 +278,7 @@ end
 function P.Fail(where, err)
     P.broken = true
     P.state = "off"
+    P.released, P.stepOnce, P.liveSince = {}, {}, nil
     local v = GSA1.view
     if v then v.frame = -1e9 end
     if S and S.hiddenForPhoto then
@@ -234,7 +293,8 @@ end
 
 -- the key: its own busy test asks the chain BELOW this file's wrap, or the key could never end what it started
 local function busy()
-    if vgui.CursorVisible() or gui.IsGameUIVisible() then return true end
+    -- 1.0.0-beta2: the photo menu's own cursor is no other panel's: K still leaves photo mode with the menu open (feat/cl_photomenu.lua GSA1.PhotoMenuCursor, photo 4.11.3, MN4)
+    if (vgui.CursorVisible() and not (GSA1.PhotoMenuCursor and GSA1.PhotoMenuCursor())) or gui.IsGameUIVisible() then return true end
     if gui.IsConsoleVisible and gui.IsConsoleVisible() then return true end
     if system.HasFocus and not system.HasFocus() then return true end
     local ply = LocalPlayer()
@@ -250,6 +310,11 @@ local c_trace = { start = cam.pos, endpos = c_to, mins = hull_min, maxs = hull_m
 local function cam_step(dt)
     if not cam.started or dt <= 0 then return end
     if FrameNumber() - (P.viewFrame or 0) > 1 then return end       -- a view entity's view wins: the free camera waits where it was
+    -- 1.0.0-beta2: the photo menu reads WASD, Space, Ctrl, the left stick, A and B while it is open: the free camera holds its place (feat/cl_photomenu.lua, photo 4.11.3)
+    if GSA1.PhotoMenuHoldsCamera and GSA1.PhotoMenuHoldsCamera() then
+        cam.vx, cam.vy, cam.vz = 0, 0, 0
+        return
+    end
     local keys = P.keys
     local f, s, u = P.moveF, P.moveS, 0
     if band(keys, IN_JUMP_) ~= 0 then u = u + 1 end
@@ -334,7 +399,9 @@ local function think_body(now)
         elseif want then
             thaw(now, want)
         else
-            cam_step(dt)
+            -- 1.0.0-beta2: the cast's keys (L, M, the D-pad) first; the free camera holds while a member is driven (its orbit camera instead)
+            if P.CastThink then P.CastThink(now, dt) end
+            if not (P.CamHeld and P.CamHeld()) then cam_step(dt) end
         end
     elseif st == "thaw" then
         P.thawFrames = P.thawFrames + 1
@@ -373,9 +440,12 @@ local function cmd_body(cmd)
         P.keys = btn
         cv_fwd, cv_side = cv_fwd or GetConVar("cl_forwardspeed"), cv_side or GetConVar("cl_sidespeed")
         P.moveF, P.moveS = cmd:GetForwardMove() / math.max(cv_fwd and cv_fwd:GetFloat() or 10000, 1), cmd:GetSideMove() / math.max(cv_side and cv_side:GetFloat() or 10000, 1)
-        -- R: the field of view back, no tilt, as the Camera's Reload
+        -- 1.0.0-beta2: the driven cast member's input, read before CreateMove clears the command (GSA1.InputFromCmd, feat/cl_cast.lua)
+        if P.CastCmd then P.CastCmd(cmd) end
+        -- R: the field of view back, no tilt, as the Camera's Reload. 1.0.0-beta2: only while R is not the photo menu's key (gsa1_photo_menu 0 or gsa1_photo_menu_reload 0); then the menu's
+        -- Camera page, "Reset zoom and tilt", does it (feat/cl_photomenu.lua, photo 4.2, 4.11.1)
         local r = band(btn, IN_RELOAD_) ~= 0
-        if r and not P.reloadWas and cam.started then
+        if r and not P.reloadWas and cam.started and not (GSA1.PhotoMenuTakesReload and GSA1.PhotoMenuTakesReload()) then
             cam.fov, cam.ang.r = cam.fov0, 0
         end
         P.reloadWas = r
@@ -400,6 +470,11 @@ end
 -- the mouse: as the Camera, READ gamemodes/sandbox/entities/weapons/gmod_camera.lua: slower when zoomed in; right mouse held: up and down zooms, left and right tilts ---------
 local cv_yaw, cv_pitch
 local function mouse_body(cmd, x, y)
+    -- 1.0.0-beta2: while a cast member is driven the mouse turns its orbit camera (feat/cl_cast.lua)
+    if P.CastMouse then
+        local r = P.CastMouse(cmd, tonumber(x) or 0, tonumber(y) or 0)
+        if r ~= nil then return r end
+    end
     if not (P.FreeCam() and cam.started) then return nil end
     x, y = tonumber(x) or 0, tonumber(y) or 0
     if band(P.keys, IN_ATTACK2_) ~= 0 then
@@ -434,6 +509,8 @@ P.prevFollowersThink = P.prevFollowersThink or GSA1.FollowersThink
 GSA1.FollowersThink = function(now)
     if P.state ~= "off" then
         if Fo then Fo.last = now end
+        -- 1.0.0-beta2: the cast's worlds, after your own tick and the controller's poll of this frame (feat/cl_cast.lua; its own errors are its own)
+        if P.CastTick and P.state == "on" then P.CastTick(now) end
         return
     end
     return P.prevFollowersThink(now)
@@ -475,6 +552,9 @@ GSA1.ViewOverride = function(view, C, ply)
             cam.fov0 = cam.fov
         end
         P.viewFrame = FrameNumber()
+        -- 1.0.0-beta2: the orbit eye of a driven cast member (feat/cl_cast.lua); the free camera waits where it was
+        local orbit = P.CastView and P.CastView(cam, base)
+        if orbit then return orbit end
         cam.viewPos:Set(cam.pos)
         cam.viewAng.p, cam.viewAng.y, cam.viewAng.r = cam.ang.p, cam.ang.y, cam.ang.r
         return { origin = cam.viewPos, angles = cam.viewAng, fov = cam.fov, drawviewer = false }
@@ -486,6 +566,11 @@ end
 
 P.prevBindOverride = P.prevBindOverride or GSA1.BindOverride
 GSA1.BindOverride = function(ply, bind, pressed, code)
+    -- 1.0.0-beta2: the cast's binds first (the number binds slot0-slot9, the orbit's wheel; feat/cl_cast.lua): true / false is the answer, nil goes on
+    if P.state == "on" and P.CastBind then
+        local r = P.CastBind(ply, bind, pressed, code)
+        if r ~= nil then return r end
+    end
     if P.FreeCam() and (bind == "invprev" or bind == "invnext") then
         if pressed and cam.started then
             local f = bind == "invprev" and 0.92 or 1 / 0.92
@@ -631,6 +716,8 @@ concommand.Add("gsa1_photo", function() P.Request("the command") end, nil, "G-SA
 
 -- Escape leaves and does not open the game's menu; the second Escape opens it. If the engine shows the menu anyway photo mode just stays
 hook.Add("OnPauseMenuShow", "gsa1_photo", function()
+    -- 1.0.0-beta2: Escape with the photo menu open closes only the menu, and the Escape that Start makes as it closes it; a second Escape leaves photo mode (feat/cl_photomenu.lua, MN3)
+    if P.state == "on" and GSA1.PhotoMenuEscape and GSA1.PhotoMenuEscape() then return false end
     if P.state ~= "on" then return end
     P.Request("Escape")
     P.startGuard = SysTime() + 0.25
@@ -675,7 +762,9 @@ function P.HintText()
     local k = cv.key:GetInt()
     local W = GSA1.Wheel
     local name = k > 0 and W and W.KeyName and W.KeyName(k) or nil
-    return "Photo mode: fly with WASD, Space, Ctrl; Shift fast, Alt slow; wheel zooms; hold right mouse to tilt; R resets. " .. (name and (name .. " or Escape") or "Escape") .. " to leave."
+    -- 1.0.0-beta2: with the photo menu on, its keys in place of "R resets" (feat/cl_photomenu.lua GSA1.PhotoMenuHint, photo 4.11.1)
+    local mh = GSA1.PhotoMenuHint and GSA1.PhotoMenuHint() or nil
+    return "Photo mode: fly with WASD, Space, Ctrl; Shift fast, Alt slow; wheel zooms; hold right mouse to tilt; " .. (mh or "R resets.") .. " " .. (name and (name .. " or Escape") or "Escape") .. " to leave."
 end
 -- as many lines as it takes to fit maxw (at about 15 px a letter, UNVERIFIED by eye, the text is about 2000 px: one line on the owner's 3440, clipped at both ends on a 1920 one)
 function P.HintLines(maxw, width_of)
@@ -714,12 +803,15 @@ end)
 local OTHER_KEYS = { { "gsa1_board_key", "the board key" }, { "gsa1_debug_key", "the debug button's key" }, { "gsa1_charselect_key", "Character Select's key" }, { "gsa1_note_key", "the note key" },
                      { "gsa1_look_camera_key", "the head look's key" }, { "gsa1_lipsync_key", "the lip sync key" }, { "gsa1_face_event_key", "the face key" }, { "gsa1_cam_fish_toggle_key", "the fishing camera's key" } }
 for i = 1, 10 do OTHER_KEYS[#OTHER_KEYS + 1] = { "gsa1_face_hotkey_" .. i, "a face's hotkey" } end
+-- 1.0.0-beta2 (photo 4.2): the cast's two keys (feat/sh_cast.lua); skip: the ConVar asking (its own value is no clash)
+OTHER_KEYS[#OTHER_KEYS + 1] = { "gsa1_photo_play_key", "the cast's play key" }
+OTHER_KEYS[#OTHER_KEYS + 1] = { "gsa1_photo_playall_key", "the cast's play-all key" }
 local KEEP_BINDS = { { "+menu", "the Q menu's key" }, { "+menu_context", "the C menu's key" }, { "toggleconsole", "the console's key" }, { "+speed", "the camera's fast key" }, { "+walk", "the camera's slow key" } }
-function P.KeyRefused(code)
+function P.KeyRefused(code, skip)
     code = tonumber(code) or 0
     if code <= 0 then return nil end
     for _, e in ipairs(OTHER_KEYS) do
-        local c = GetConVar(e[1])
+        local c = e[1] ~= skip and GetConVar(e[1])
         if c and c:GetInt() == code then return e[2] end
     end
     if input and input.LookupBinding and input.GetKeyCode then
@@ -728,7 +820,7 @@ function P.KeyRefused(code)
             if name and input.GetKeyCode(name) == code then return e[2] end
         end
     end
-    if B and B.KeyRefused then return B.KeyRefused(code, "gsa1_photo_key") end
+    if B and B.KeyRefused then return B.KeyRefused(code, skip or "gsa1_photo_key") end
     return nil
 end
 local function key_name(code)
@@ -760,7 +852,7 @@ cvars.AddChangeCallback("gsa1_photo_pad", function(name, old, new)
     local why = nil
     if bits > 0 then
         why = B and B.PadRefused and B.PadRefused(bits) or nil
-        for _, n in ipairs({ "gsa1_debug_pad", "gsa1_board_pad" }) do
+        for _, n in ipairs({ "gsa1_debug_pad", "gsa1_board_pad", "gsa1_photo_menu_pad" }) do      -- (1.0.0-beta2: the photo menu's button, feat/sh_photomenu.lua)
             local c = GetConVar(n)
             if c and c:GetInt() == bits then why = why or ("the button of " .. n) end
         end
@@ -789,6 +881,7 @@ function P.StatusLine()
     local t = now - (P.t0 or now)
     local n = Fo and #Fo.list or 0
     local who = GSA1.Char and (n > 0 and string.format("you and %d follower%s", n, n == 1 and "" or "s") or "you") or string.format("%d follower%s", n, n == 1 and "" or "s")
+    who = who .. (P.CastCounts and P.CastCounts() or "")      -- (1.0.0-beta2: ", N cast, M live")
     local line = string.format("Frozen for %d s: %s. %.0f fps (%.0f before).", t, who, (P.frames or 0) / math.max(t, 1e-3), P.fpsBefore or 0)
     if not GSA1.Char and not game.SinglePlayer() then line = line .. " You can still be hurt: in multiplayer only a character is untouchable." end
     if cv.world:GetBool() then
@@ -825,7 +918,7 @@ local function live_label(panel, fn)
 end
 
 function P.Page(panel)
-    panel:Help("WASD, Space and Ctrl fly the camera. The mouse wheel zooms, right mouse held tilts and zooms, R resets. While frozen nothing can hurt, move or wake you (in multiplayer only as a character: with followers alone you stay an ordinary player). Without the box below the world around you keeps going.")
+    panel:Help("WASD, Space and Ctrl fly the camera. The mouse wheel zooms, right mouse held tilts and zooms, R resets (with the photo menu on, R and the controller's Y open the menu, and its Camera page resets). While frozen nothing can hurt, move or wake you (in multiplayer only as a character: with followers alone you stay an ordinary player). Without the box below the world around you keeps going.")
     live_label(panel, P.StatusLine)
     local btn = panel:Button("Freeze now", "gsa1_photo")
     if btn and btn.SetText then
@@ -878,5 +971,7 @@ function P.Page(panel)
     panel:ControlHelp("Units a second. Shift: 4 times. Alt: a quarter.")
     panel:CheckBox("Show the reminder", "gsa1_photo_hint")
     panel:ControlHelp("Four seconds of what the keys do when it starts.")
+    -- 1.0.0-beta2: the sections of the cast and the photo menu, from their own files (feat/cl_cast_panel.lua, feat/cl_photomenu.lua)
+    run_hook("GSA1PhotoPageExtra", panel)
 end
 if GSA1.AddMenuPage then GSA1.AddMenuPage(295, "photo", "Photo mode", P.Page) end

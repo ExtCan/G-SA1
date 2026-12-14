@@ -55,6 +55,10 @@ O.RANGE_VERSION = 3              -- feature "objects" 3 (0.9.4b): SetConfig's ra
 O.TYPE = { RING = 1, O_GRING = 2, ITEMBOX = 3, ITEMBOX_AIR = 4 }
 O.STATE_PRESENT, O.STATE_BROKEN = 1, 2
 O.EV = { SPAWNED = 1, DESPAWNED = 2, GONE = 3, USERBITS = 4, BROKEN = 7 }
+-- 1.0.0-beta2 (plan 3.4 "Host rules that stay plain": the server's gsa1_obj_ev gains one report): a switch pressed, checked as a
+-- touch like a box's (the report's own kind, libsa1's reserved SA1_SET_EVENT 5 "TOGGLE"; never a libsa1 event in 1.0)
+O.EV.TOGGLE = 5
+O.TYPE.O_SWITCH, O.TYPE.O_SAVE_POINT = 15, 14
 O.CAUSE = { UNKNOWN = 0, BODY = 1, PROJECTILE = 2, MAGNET = 3 }
 O.CAUSE_NAME = { [0] = "unknown", [1] = "body", [2] = "projectile", [3] = "magnet" }
 O.GOPT_ITEM_ICON_LIMIT = 4
@@ -106,6 +110,508 @@ O.CLASSES = {
 O.BY_CLASS = {}
 for _, c in ipairs(O.CLASSES) do O.BY_CLASS[c.class] = c end
 
+-- 1.0.0-beta2 (lane b2-o-gsa1; sadc docs/research/gsa1_100_set.md 3.5 and 11.3, gsa1_100_plan.md 3.4, the design
+-- gsa1_100_b2.md 4.1 and M-18): THE SET CATALOGUE OF THE ADDON, O.ROWS. One row per type a SET file names (the file's
+-- first number): libsa1's stable SET type (gen/objtypes.tsv, SA1_OBJTYPE_*) for 1 .. 24, host types 1001 / 1002 for the
+-- board boxes. The file reader and writer (feat/*_setfile.lua), the classes' properties (entities/gsa1_base.lua makes
+-- every row class's NetworkVars from O.CLASS_VARS), the spawn tab's categories, the module's records (cl_objects.lua)
+-- and the tests all read it. FROZEN (set 11): ids, column meanings, NetworkVar names and slots never change; bounds may
+-- only widen; a later object takes the next id (29, host 1003). Rows 25 .. 28 (the capsule, the balloon, the shard, the
+-- hint orb) and 1000 (Shard Placement) come with their own rounds: a file line of such a type is skipped and counted.
+--   row = { id, name (the game's list name), class, title, category, lib (SA1_OBJTYPE_*, nil for a host row),
+--           rot = { x, y, z }: "E" the entity's rotation (libsa1 makes the words), "Y" its yaw only, "W" a raw word of
+--                 the file (words below), "-" never used (0), "S" stored only (the board boxes; the ground box: upright),
+--           cols = { sx =, sy =, sz = }: a column the game reads, else nil ("not read": written 0, never passed on);
+--                 a column = { var (the NetworkVar), comp (a Vector var's x / y / z), lo, hi (the file's bounds), int
+--                 (whole numbers only), default, unit ("game": as the game reads it; "hu": a host value in Hammer units;
+--                 "rel": HU relative to the entity's position, a point) },
+--           words = { wx =, wy =, wz = }: { var, lo, hi, values (the allowed words, nil = any in lo .. hi) },
+--           fixed = { col = value }: a column this row always has (the ring line's sz 0, the circle's 1),
+--           flag = { var, value }: the class's Bool that tells two rows of one class apart (a rocket's Armed),
+--           keys = { name = { var, lo, hi, int, bool } }: the line's key=value words besides the columns; base = true:
+--                 kinds= and respawn= (only classes on gsa1_base: the board boxes have neither),
+--           own = true: the class file makes its own NetworkVars (the 0.9.4 rings and boxes, the 0.9.5 board boxes) }
+O.ROWS_VERSION = "1.0"           -- "SET catalogue 1.0" (the self-check line)
+O.HOST_TYPES = { BOARD_ON = 1001, BOARD_OFF = 1002 }
+O.SWITCH_KINDS = {               -- the game's O SWITCH kinds (READ staging/100/B1 code_8C067480.c, func_8C0676AC)
+    { value = 0, title = "Toggle (each press turns it on or off)" },
+    { value = 1, title = "Push (on while you stand on it)" },
+    { value = 2, title = "Off after a while (Timer)" },
+    { value = 3, title = "On only (stays on)" },
+    { value = 4, title = "4 (the game runs it as Toggle)" },
+}
+O.SPIKE_ORIENTATIONS = { 0, 0x4000, 0x8000, 0xC000 }   -- O TOGE's ang.x & 0xC000 (READ 8C0682A0)
+local BASE_KEYS = { base = true }
+local GAME = "game"
+
+O.ROWS = {
+    -- 100 (0.9.4): rings and item boxes; their classes make their own NetworkVars
+    { id = 1, name = "RING", lib = 1, class = "gsa1_obj_ring", title = "Ring", category = "Rings and Item Boxes",
+      rot = { "-", "Y", "-" }, cols = {}, keys = BASE_KEYS, own = true },
+    { id = 2, name = "O GRING", lib = 2, class = "gsa1_obj_ring_line", title = "Ring line", category = "Rings and Item Boxes",
+      rot = { "E", "E", "E" }, fixed = { sz = 0 }, keys = BASE_KEYS, own = true,
+      cols = { sx = { var = "Count", lo = 1, hi = 128, int = true, default = 10, unit = "hu" },
+               sy = { var = "Spacing", lo = 8, hi = 400, default = 40, unit = "hu" },
+               sz = { lo = 0, hi = 0, int = true, default = 0, unit = GAME } } },
+    { id = 2, name = "O GRING", lib = 2, class = "gsa1_obj_ring_circle", title = "Ring circle",
+      category = "Rings and Item Boxes", rot = { "E", "E", "E" }, fixed = { sz = 1 }, keys = BASE_KEYS, own = true,
+      cols = { sx = { var = "Count", lo = 1, hi = 128, int = true, default = 7, unit = "hu" },
+               sy = { var = "Radius", lo = 16, hi = 800, default = 80, unit = "hu" },
+               sz = { lo = 1, hi = 1, int = true, default = 1, unit = GAME } } },
+    { id = 3, name = "O ITEMBOX", lib = 3, class = "gsa1_obj_itembox", title = "Item Box", category = "Rings and Item Boxes",
+      rot = { "S", "S", "S" }, keys = BASE_KEYS, own = true,
+      cols = { sx = { var = "Contents", lo = 0, hi = 8, int = true, default = 3, unit = GAME } } },
+    { id = 4, name = "O ItemBoxAir", lib = 4, class = "gsa1_obj_itembox_air", title = "Item Box (Air)",
+      category = "Rings and Item Boxes", rot = { "E", "E", "E" }, keys = BASE_KEYS, own = true,
+      cols = { sx = { var = "Contents", lo = 0, hi = 8, int = true, default = 3, unit = GAME } } },
+    -- 100-A: the invisible volumes (CCL list 4; WALL list 8). Sizes as the game reads them (game units; the game adds
+    -- 10 to each: READ staging/100/A code_8C02D980.c func_8C02DD8E)
+    { id = 5, name = "C CUBE", lib = 5, class = "gsa1_vol_cube", title = "Invisible Box", category = "Invisible",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS, volume = "box",
+      cols = { sx = { var = "SizeX", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sy = { var = "SizeY", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sz = { var = "SizeZ", lo = -10, hi = 4000, default = 6, unit = GAME } } },
+    { id = 6, name = "C CYLINDER", lib = 6, class = "gsa1_vol_cylinder", title = "Invisible Cylinder", category = "Invisible",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS, volume = "cylinder",
+      cols = { sx = { var = "SizeX", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sy = { var = "SizeY", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sz = { var = "SizeZ", lo = -10, hi = 4000, default = 6, unit = GAME } } },
+    { id = 7, name = "C SPHERE", lib = 7, class = "gsa1_vol_sphere", title = "Invisible Sphere", category = "Invisible",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS, volume = "sphere",
+      cols = { sx = { var = "SizeX", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sy = { var = "SizeY", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sz = { var = "SizeZ", lo = -10, hi = 4000, default = 6, unit = GAME } } },
+    { id = 8, name = "WALL", lib = 8, class = "gsa1_vol_wall", title = "Invisible Wall", category = "Invisible",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS, volume = "wall",
+      cols = { sx = { var = "SizeX", lo = -10, hi = 4000, default = 22, unit = GAME },
+               sy = { var = "SizeY", lo = -10, hi = 4000, default = 6, unit = GAME },
+               sz = { var = "SizeZ", lo = -10, hi = 4000, default = 0, unit = GAME } } },
+    -- 100-A: springs and panels
+    { id = 9, name = "SPRING", lib = 9, class = "gsa1_obj_spring", title = "Spring", category = "Springs and Panels",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS,
+      cols = { sy = { var = "AddYSpeed", lo = -5, hi = 60, default = 0, unit = GAME } } },
+    { id = 10, name = "SPRINGB", lib = 10, class = "gsa1_obj_spring_air", title = "Air Spring", category = "Springs and Panels",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS,
+      cols = { sx = { var = "NoControl", lo = 0, hi = 300, default = 0, unit = GAME },
+               sy = { var = "AddYSpeed", lo = -5, hi = 60, default = 0, unit = GAME } } },
+    { id = 11, name = "O SPRING H", lib = 11, class = "gsa1_obj_spring_wide", title = "Wide Spring",
+      category = "Springs and Panels", rot = { "E", "E", "E" }, keys = BASE_KEYS,
+      cols = { sx = { var = "XScale", lo = 0, hi = 16, default = 1, unit = GAME },
+               sy = { var = "AddYSpeed", lo = -5, hi = 60, default = 0, unit = GAME } } },
+    { id = 12, name = "O AXPNL", lib = 12, class = "gsa1_obj_dash", title = "Dash Panel", category = "Springs and Panels",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS,
+      cols = { sx = { var = "Speed", lo = 0, hi = 100, default = 14, unit = GAME },
+               sy = { var = "DisableTime", lo = 0, hi = 600, default = 60, unit = GAME } } },
+    { id = 13, name = "O JPanel", lib = 13, class = "gsa1_obj_jump_panel", title = "Jump Panel",
+      category = "Springs and Panels", rot = { "E", "E", "E" }, keys = BASE_KEYS,
+      cols = { sx = { var = "PanelNumber", lo = 0, hi = 9, int = true, default = 0, unit = GAME } } },
+    -- 100-B: checkpoints and switches (the classes: lane b2-o-state's entity files on this table)
+    { id = 14, name = "O Save Point", lib = 14, class = "gsa1_obj_checkpoint", title = "Checkpoint",
+      category = "Checkpoints and Switches", rot = { "E", "E", "E" }, keys = BASE_KEYS, cols = {} },
+    { id = 15, name = "O SWITCH", lib = 15, class = "gsa1_obj_switch", title = "Switch", category = "Checkpoints and Switches",
+      rot = { "E", "E", "E" }, keys = BASE_KEYS,
+      cols = { sx = { var = "Kind", lo = 0, hi = 4, int = true, default = 0, unit = GAME },
+               sy = { var = "SwitchId", lo = 0, hi = 31, int = true, default = 0, unit = GAME },
+               sz = { var = "Timer", lo = 0, hi = 3600, default = 60, unit = GAME } } },
+    { id = 16, name = "O LINE RING", lib = 16, class = "gsa1_obj_switch_rings", title = "Switch Ring Line",
+      category = "Checkpoints and Switches", rot = { "W", "Y", "-" }, keys = BASE_KEYS,
+      words = { wx = { var = "SwitchId", lo = 0, hi = 31, default = 0 } },
+      cols = { sx = { var = "XLength", lo = 0, hi = 1000, default = 40, unit = GAME },
+               sy = { var = "YLength", lo = 0, hi = 1000, default = 0, unit = GAME },
+               sz = { var = "RingInterval", lo = -18, hi = 1000, default = 0, unit = GAME } } },
+    { id = 17, name = "O LINE RING V", lib = 17, class = "gsa1_obj_switch_rings_v", title = "Switch Ring Line (Vertical)",
+      category = "Checkpoints and Switches", rot = { "W", "Y", "-" }, keys = BASE_KEYS,
+      words = { wx = { var = "SwitchId", lo = 0, hi = 31, default = 0 } },
+      cols = { sx = { var = "RLength", lo = 0, hi = 1000, default = 12, unit = GAME },
+               sy = { var = "YLength", lo = 0, hi = 1000, default = 30, unit = GAME },
+               sz = { var = "RingInterval", lo = -18, hi = 1000, default = 0, unit = GAME } } },
+    -- 100-B: hazards
+    { id = 18, name = "O TOGE", lib = 18, class = "gsa1_obj_spikes", title = "Spikes", category = "Hazards",
+      rot = { "W", "Y", "-" }, keys = BASE_KEYS,
+      words = { wx = { var = "Orientation", lo = 0, hi = 0xC000, default = 0, values = O.SPIKE_ORIENTATIONS } },
+      cols = { sx = { var = "XNumber", lo = 0, hi = 16, int = true, default = 1, unit = GAME },
+               sz = { var = "ZNumber", lo = 0, hi = 16, int = true, default = 1, unit = GAME } } },
+    { id = 19, name = "O IRONB", lib = 19, class = "gsa1_obj_ironball", title = "Iron Ball", category = "Hazards",
+      rot = { "E", "W", "E" }, keys = BASE_KEYS,
+      words = { wy = { var = "SpinSpeed", lo = 0, hi = 0xFFFF, default = 0x100 } },
+      cols = { sx = { var = "ArmLength", lo = -100, hi = 100, default = 20, unit = GAME },
+               sy = { var = "YTravelRange", lo = -1000, hi = 1000, default = 0, unit = GAME },
+               sz = { var = "Packed", lo = -20000, hi = 20000, default = 111, unit = GAME } } },
+    { id = 20, name = "O FeBJG", lib = 20, class = "gsa1_obj_ironball_moving", title = "Moving Iron Ball", category = "Hazards",
+      rot = { "E", "E", "W" }, keys = BASE_KEYS,
+      words = { wz = { var = "GroundMove", lo = 0, hi = 1, default = 0, values = { 0, 1 } } },
+      cols = { sx = { var = "YTravelRange", lo = 0, hi = 1000, default = 40, unit = GAME },
+               sy = { var = "YTravelSpeed", lo = 0, hi = 1000, default = 10, unit = GAME } } },
+    -- 100-B: rockets. The target is relative to the rocket (HU, the map's axes): a moved or pasted rocket keeps it (set
+    -- 3.5, 11.3: the module adds the entity's position). Armed (HS / VS): the same class, the row by its Armed box
+    { id = 21, name = "Rocket H", lib = 21, class = "gsa1_obj_rocket_h", title = "Rocket", category = "Rockets",
+      rot = { "-", "Y", "-" }, keys = BASE_KEYS, flag = { var = "Armed", value = false },
+      cols = { sx = { var = "Target", comp = "x", lo = -32768, hi = 32768, default = 0, unit = "rel" },
+               sy = { var = "Target", comp = "y", lo = -32768, hi = 32768, default = 512, unit = "rel" },
+               sz = { var = "Target", comp = "z", lo = -32768, hi = 32768, default = 0, unit = "rel" } } },
+    { id = 22, name = "Rocket V", lib = 22, class = "gsa1_obj_rocket_v", title = "Vertical Rocket", category = "Rockets",
+      rot = { "-", "Y", "-" }, keys = BASE_KEYS, flag = { var = "Armed", value = false },
+      cols = { sx = { var = "Target", comp = "x", lo = -32768, hi = 32768, default = 0, unit = "rel" },
+               sy = { var = "Target", comp = "y", lo = -32768, hi = 32768, default = 0, unit = "rel" },
+               sz = { var = "Target", comp = "z", lo = -32768, hi = 32768, default = 512, unit = "rel" } } },
+    { id = 23, name = "Rocket HS", lib = 23, class = "gsa1_obj_rocket_h", title = "Rocket (armed by a switch)",
+      category = "Rockets", rot = { "W", "Y", "-" }, keys = BASE_KEYS, flag = { var = "Armed", value = true },
+      words = { wx = { var = "SwitchId", lo = 0, hi = 15, default = 0 } },
+      cols = { sx = { var = "Target", comp = "x", lo = -32768, hi = 32768, default = 0, unit = "rel" },
+               sy = { var = "Target", comp = "y", lo = -32768, hi = 32768, default = 512, unit = "rel" },
+               sz = { var = "Target", comp = "z", lo = -32768, hi = 32768, default = 0, unit = "rel" } } },
+    { id = 24, name = "Rocket VS", lib = 24, class = "gsa1_obj_rocket_v", title = "Vertical Rocket (armed by a switch)",
+      category = "Rockets", rot = { "W", "Y", "-" }, keys = BASE_KEYS, flag = { var = "Armed", value = true },
+      words = { wx = { var = "SwitchId", lo = 0, hi = 15, default = 0 } },
+      cols = { sx = { var = "Target", comp = "x", lo = -32768, hi = 32768, default = 0, unit = "rel" },
+               sy = { var = "Target", comp = "y", lo = -32768, hi = 32768, default = 0, unit = "rel" },
+               sz = { var = "Target", comp = "z", lo = -32768, hi = 32768, default = 512, unit = "rel" } } },
+    -- host rows: the 0.9.5 board boxes (GSA1Trigger entities, not in O.all; READ entities/gsa1_trigger.lua,
+    -- gsa1_board_on.lua): the size (HU) in the columns, the rest as keys; no kinds= or respawn= (they have neither)
+    { id = 1001, name = "Board On", class = "gsa1_board_on", title = "Board On", category = "Board", host = true,
+      rot = { "S", "S", "S" }, own = true,
+      cols = { sx = { var = "Width", lo = 32, hi = 8192, default = 128, unit = "hu" },
+               sy = { var = "Length", lo = 32, hi = 8192, default = 128, unit = "hu" },
+               sz = { var = "Height", lo = 32, hi = 8192, default = 128, unit = "hu" } },
+      keys = { enabled = { var = "Enabled", bool = true }, uses = { var = "Uses", lo = 0, hi = 1, int = true },
+               refill = { var = "Refill", bool = true }, refillafter = { var = "RefillAfter", lo = 0, hi = 600 },
+               push = { var = "Push", lo = 0, hi = 2, int = true }, ground = { var = "Ground", lo = 0, hi = 3, int = true } } },
+    { id = 1002, name = "Board Off", class = "gsa1_board_off", title = "Board Off", category = "Board", host = true,
+      rot = { "S", "S", "S" }, own = true,
+      cols = { sx = { var = "Width", lo = 32, hi = 8192, default = 128, unit = "hu" },
+               sy = { var = "Length", lo = 32, hi = 8192, default = 128, unit = "hu" },
+               sz = { var = "Height", lo = 32, hi = 8192, default = 128, unit = "hu" } },
+      keys = { enabled = { var = "Enabled", bool = true }, uses = { var = "Uses", lo = 0, hi = 1, int = true } } },
+}
+-- the keys every gsa1_base object may carry (set 3.5): kinds= a mask of 1 << SA1_CHAR_* (0 or missing = all), respawn=
+-- seconds (missing = 0, never the server's gsa1_sv_set_respawn)
+O.BASE_KEYS = { kinds = { var = "Kinds", lo = 0, hi = 511, int = true }, respawn = { var = "RespawnAfter", lo = 0, hi = 3600 } }
+O.KINDS_ALL = 0x1FF
+
+-- the NetworkVars of the row classes (made by entities/gsa1_base.lua from this table: O.MakeRowVars; never the 0.9.4 /
+-- 0.9.5 classes, which make their own). { type, slot, name, Edit table }. Frozen names and slots (saves and dupes store
+-- them by name). Base slots in use: Int 0 State, 1 Moved, 31 Kinds; Bool 0 Broken; Float 0 RespawnAfter, 1 RespawnAt
+local function fedit(order, title, lo, hi, ty) return { type = ty or "Float", order = order, min = lo, max = hi, title = title } end
+local VOL = function(a, b, c)
+    return { { "Float", 2, "SizeX", { KeyName = "sizex", Edit = fedit(1, a, -10, 4000) } },
+             { "Float", 3, "SizeY", { KeyName = "sizey", Edit = fedit(2, b, -10, 4000) } },
+             { "Float", 4, "SizeZ", { KeyName = "sizez", Edit = fedit(3, c, -10, 4000) } } }
+end
+local function combo(order, title, list)
+    local values = {}
+    for _, e in ipairs(list) do values[e.title] = e.value end
+    return { type = "Combo", order = order, title = title, values = values }
+end
+local ADDY = { "Float", 3, "AddYSpeed", { KeyName = "addyspeed", Edit = fedit(2, "Add Y speed (the game's ADD YSPD)", -5, 60) } }
+local SWITCH_ID = function(order, hi)
+    return { "Int", 2, "SwitchId", { KeyName = "switchid", Edit = fedit(order, "Switch ID (0.." .. hi .. ")", 0, hi, "Int") } }
+end
+local ROCKET = { { "Vector", 0, "Target", { KeyName = "target" } },      -- set by Tools > G-SA1 > Link
+                 { "Bool", 1, "Armed", { KeyName = "armed", Edit = { type = "Boolean", order = 1,
+                     title = "Armed by a switch (launches only while its switch is on)" } } },
+                 SWITCH_ID(2, 15) }
+O.CLASS_VARS = {
+    gsa1_vol_cube = VOL("Size X (game units; the box reaches this + 10 to each side, 1 unit = 4 HU)",
+        "Size Y, up (game units, + 10)", "Size Z, forward (game units, + 10)"),
+    gsa1_vol_cylinder = VOL("Radius (game units, + 10; 1 unit = 4 HU)", "Height (game units, + 10)",
+        "Size Z (not used by a cylinder)"),
+    gsa1_vol_sphere = VOL("Radius (game units, + 10; 1 unit = 4 HU)", "Size Y (not used by a sphere)",
+        "Size Z (not used by a sphere)"),
+    gsa1_vol_wall = VOL("Width (the game's YOKO; game units, + 10)", "Height (the game's TATE; game units, + 10)",
+        "Size Z (not used by a wall)"),
+    gsa1_obj_spring = { { "Float", 3, "AddYSpeed", { KeyName = "addyspeed",
+        Edit = fedit(1, "Add Y speed (the game's ADD YSPD)", -5, 60) } } },
+    gsa1_obj_spring_air = { { "Float", 2, "NoControl", { KeyName = "nocontrol",
+        Edit = fedit(1, "No-control steps (the game's NO TIMER; 60 = 1 s)", 0, 300) } }, ADDY },
+    gsa1_obj_spring_wide = { { "Float", 2, "XScale", { KeyName = "xscale", Edit = fedit(1, "X scale (its width)", 0, 16) } },
+        ADDY },
+    gsa1_obj_dash = { { "Float", 2, "Speed", { KeyName = "speed",
+            Edit = fedit(1, "Speed (game units a step; 14 = 3,360 HU/s; 0 = 14)", 0, 100) } },
+        { "Float", 3, "DisableTime", { KeyName = "disabletime",
+            Edit = fedit(2, "Disable time (steps the push lasts; 60 = 1 s; 0 = 60)", 0, 600) } } },
+    gsa1_obj_jump_panel = { { "Int", 2, "PanelNumber", { KeyName = "panelnumber",
+        Edit = fedit(1, "Panel number (0 first; you fly from one to the next)", 0, 9, "Int") } } },
+    gsa1_obj_checkpoint = {},
+    gsa1_obj_switch = { { "Int", 2, "Kind", { KeyName = "kind", Edit = combo(1, "Kind", O.SWITCH_KINDS) } },
+        { "Int", 3, "SwitchId", { KeyName = "switchid", Edit = fedit(2, "Switch ID (0..31)", 0, 31, "Int") } },
+        { "Float", 2, "Timer", { KeyName = "timer", Edit = fedit(3, "Timer (steps, for Off after a while; under 5 = 5)",
+            0, 3600) } } },
+    gsa1_obj_switch_rings = { SWITCH_ID(1, 31),
+        { "Float", 2, "XLength", { KeyName = "xlength", Edit = fedit(2, "X length (game units)", 0, 1000) } },
+        { "Float", 3, "YLength", { KeyName = "ylength", Edit = fedit(3, "Y length (game units)", 0, 1000) } },
+        { "Float", 4, "RingInterval", { KeyName = "ringinterval",
+            Edit = fedit(4, "Ring interval (game units; the game adds 20)", -18, 1000) } } },
+    gsa1_obj_switch_rings_v = { SWITCH_ID(1, 31),
+        { "Float", 2, "RLength", { KeyName = "rlength", Edit = fedit(2, "R length (game units)", 0, 1000) } },
+        { "Float", 3, "YLength", { KeyName = "ylength", Edit = fedit(3, "Y length (game units)", 0, 1000) } },
+        { "Float", 4, "RingInterval", { KeyName = "ringinterval",
+            Edit = fedit(4, "Ring interval (game units; the game adds 20)", -18, 1000) } } },
+    gsa1_obj_spikes = { { "Int", 2, "Orientation", { KeyName = "orientation", Edit = combo(1, "Orientation", {
+            { value = 0, title = "Up" }, { value = 0x4000, title = "Turned a quarter (0x4000)" },
+            { value = 0x8000, title = "Upside down (0x8000)" }, { value = 0xC000, title = "Turned three quarters (0xC000)" } }) } },
+        { "Int", 3, "XNumber", { KeyName = "xnumber", Edit = fedit(2, "X number (spikes across)", 0, 16, "Int") } },
+        { "Int", 4, "ZNumber", { KeyName = "znumber", Edit = fedit(3, "Z number (spikes deep)", 0, 16, "Int") } } },
+    gsa1_obj_ironball = { { "Int", 2, "SpinSpeed", { KeyName = "spinspeed",
+            Edit = fedit(1, "Rotation speed (the game's ROTATION Y SPEED word, 0..65535)", 0, 65535, "Int") } },
+        { "Float", 2, "ArmLength", { KeyName = "armlength", Edit = fedit(2, "Arm length (the game keeps -5..50)", -100, 100) } },
+        { "Float", 3, "YTravelRange", { KeyName = "ytravelrange", Edit = fedit(3, "Y travel range", -1000, 1000) } },
+        { "Float", 4, "Packed", { KeyName = "packed", Edit = fedit(4,
+            "Y travel speed x 1000 + chain x 100 + shadow x 10 + ball (the game's number)", -20000, 20000) } } },
+    gsa1_obj_ironball_moving = { { "Int", 2, "GroundMove", { KeyName = "groundmove", Edit = combo(1, "Ground move", {
+            { value = 0, title = "Off" }, { value = 1, title = "On (the game's =1 Ground Move)" } }) } },
+        { "Float", 2, "YTravelRange", { KeyName = "ytravelrange", Edit = fedit(2, "Y travel range", 0, 1000) } },
+        { "Float", 3, "YTravelSpeed", { KeyName = "ytravelspeed", Edit = fedit(3, "Y travel speed", 0, 1000) } } },
+    gsa1_obj_rocket_h = ROCKET,
+    gsa1_obj_rocket_v = ROCKET,
+}
+
+-- a raw word is a whole number
+for _, r in ipairs(O.ROWS) do
+    for _, w in pairs(r.words or {}) do w.int = true end
+end
+
+-- the lookups: O.ROW_BY_ID[id] = { rows of that id } (two for 2: the line and the circle), O.ROWS_BY_CLASS[class] = { rows of
+-- that class } (two for a rocket: plain and armed), O.ROW_CLASSES = every row class once, in O.ROWS's order
+O.ROW_BY_ID, O.ROWS_BY_CLASS, O.ROW_CLASSES = {}, {}, {}
+for _, r in ipairs(O.ROWS) do
+    O.ROW_BY_ID[r.id] = O.ROW_BY_ID[r.id] or {}
+    table.insert(O.ROW_BY_ID[r.id], r)
+    if not O.ROWS_BY_CLASS[r.class] then
+        O.ROWS_BY_CLASS[r.class] = {}
+        O.ROW_CLASSES[#O.ROW_CLASSES + 1] = r.class
+    end
+    table.insert(O.ROWS_BY_CLASS[r.class], r)
+end
+-- the 1.0 classes (rows 5 ..) join the rules' class table (O.BY_CLASS: O.Describe, O.Hull, O.CanSpawn, O.SpawnPlace);
+-- O.CLASSES stays the five rings and boxes of the "Rings and Item Boxes" group
+O.ROW_LIFT = { gsa1_vol_cube = 64, gsa1_vol_cylinder = 64, gsa1_vol_sphere = 64, gsa1_vol_wall = 0,
+               gsa1_obj_spring_air = 96, gsa1_obj_jump_panel = 0, gsa1_obj_switch_rings = 32,
+               gsa1_obj_switch_rings_v = 32, gsa1_obj_ironball = 160, gsa1_obj_ironball_moving = 64 }
+for _, r in ipairs(O.ROWS) do
+    if not r.own and not O.BY_CLASS[r.class] then
+        O.BY_CLASS[r.class] = { class = r.class, title = r.title, type = r.lib, row = r, lift = O.ROW_LIFT[r.class] or 0,
+                                category = r.category }
+    end
+end
+
+-- the row of an entity (its class, and the flag that tells two rows of one class apart), or nil
+function O.RowOf(ent)
+    local cls = ent and ent.GetClass and ent:GetClass() or nil
+    local rows = cls and O.ROWS_BY_CLASS[cls]
+    if not rows then return nil end
+    if #rows == 1 then return rows[1] end
+    for _, r in ipairs(rows) do
+        local f = r.flag
+        if f then
+            local get = ent["Get" .. f.var]
+            if get and (get(ent) == true) == (f.value == true) then return r end
+        end
+    end
+    return rows[1]
+end
+
+-- the row of a file line (its type and the value of a column the row fixes: the ring group's sz), or nil (an unknown id)
+function O.RowFor(id, cols)
+    local rows = O.ROW_BY_ID[tonumber(id) or -1]
+    if not rows then return nil end
+    for _, r in ipairs(rows) do
+        local ok = true
+        for k, v in pairs(r.fixed or {}) do
+            if tonumber(cols and cols[k]) ~= v then ok = false end
+        end
+        if ok then return r end
+    end
+    return nil
+end
+
+-- a value against a column / word / key spec: true, or false with a plain sentence
+function O.ValueOk(spec, v)
+    if spec.bool then
+        if v == true or v == false or v == 0 or v == 1 then return true end
+        return false, "0 or 1"
+    end
+    v = tonumber(v)
+    if not v or v ~= v or v == math.huge or v == -math.huge then return false, "a number" end
+    local lo, hi = spec.lo or -math.huge, spec.hi or math.huge
+    if v < lo or v > hi then return false, string.format("%s .. %s", tostring(lo), tostring(hi)) end
+    if (spec.int or spec.values) and math.floor(v) ~= v then return false, "a whole number" end
+    if spec.values then
+        for _, a in ipairs(spec.values) do
+            if a == v then return true end
+        end
+        local t = {}
+        for _, a in ipairs(spec.values) do t[#t + 1] = tostring(a) end
+        return false, "one of " .. table.concat(t, ", ")
+    end
+    return true
+end
+
+-- an entity's values as a row reads them: { sx, sy, sz, wx, wy, wz } (numbers; a column the row does not read: 0), and
+-- the row; nil for an entity without a row
+function O.RowValues(ent, row)
+    row = row or O.RowOf(ent)
+    if not row then return nil end
+    local out = { sx = 0, sy = 0, sz = 0, wx = 0, wy = 0, wz = 0 }
+    for k, v in pairs(row.fixed or {}) do out[k] = v end
+    for _, k in ipairs({ "sx", "sy", "sz" }) do
+        local c = row.cols and row.cols[k]
+        local get = c and c.var and ent["Get" .. c.var]
+        if get then
+            local v = get(ent)
+            if c.comp then v = type(v) ~= "number" and v and v[c.comp] or 0 end
+            out[k] = tonumber(v) or c.default or 0
+        end
+    end
+    for _, k in ipairs({ "wx", "wy", "wz" }) do
+        local w = row.words and row.words[k]
+        local get = w and ent["Get" .. w.var]
+        if get then out[k] = math.floor(tonumber(get(ent)) or w.default or 0) end
+    end
+    return out, row
+end
+
+-- the module's opts of an entity (gsa1.SetAdd / SetUpdate's 9th / 7th argument, feature "objects" 4): its raw words and its
+-- characters ({ wx =, wy =, wz =, kinds = }: only the words its row has), or nil when it has none of them
+function O.RowOpts(ent, row, out)
+    row = row or O.RowOf(ent)
+    if not row then return nil end
+    out = out or {}
+    out.wx, out.wy, out.wz, out.kinds = nil, nil, nil, nil
+    local any = false
+    if row.words then
+        local v = O.RowValues(ent, row)
+        for k in pairs(row.words) do
+            out[k] = v[k]
+            any = true
+        end
+    end
+    local kinds = ent.GetKinds and math.floor(tonumber(ent:GetKinds()) or 0) or 0
+    if kinds ~= 0 and kinds ~= O.KINDS_ALL then
+        out.kinds = kinds
+        any = true
+    end
+    return any and out or nil
+end
+
+-- the class's NetworkVars from O.CLASS_VARS (entities/gsa1_base.lua's SetupDataTables; nothing for a class that makes its
+-- own): true when it made any
+function O.MakeRowVars(ent)
+    local cls = ent.ClassName or (ent.GetClass and ent:GetClass()) or ent.GSA1Class
+    local vars = cls and O.CLASS_VARS[cls]
+    if not vars or not ent.NetworkVar then return false end
+    for _, v in ipairs(vars) do
+        ent:NetworkVar(v[1], v[2], v[3], v[4])
+    end
+    return #vars > 0
+end
+
+-- a row's default values { sx, sy, sz, wx, wy, wz } (the spawn-menu picture of its class: feat/cl_objicons.lua)
+function O.RowDefaultValues(row)
+    local out = { sx = 0, sy = 0, sz = 0, wx = 0, wy = 0, wz = 0 }
+    for k, v in pairs(row and row.fixed or {}) do out[k] = v end
+    for _, k in ipairs({ "sx", "sy", "sz" }) do
+        local c = row and row.cols and row.cols[k]
+        if c then out[k] = c.default or 0 end
+    end
+    for _, k in ipairs({ "wx", "wy", "wz" }) do
+        local w = row and row.words and row.words[k]
+        if w then out[k] = w.default or 0 end
+    end
+    return out
+end
+
+-- a new row entity's defaults (the server, before Spawn; a value the file or a paste gives wins later)
+function O.RowDefaults(ent, row)
+    row = row or O.RowOf(ent)
+    if not row or row.own then return end
+    local vec = nil
+    for _, k in ipairs({ "sx", "sy", "sz" }) do
+        local c = row.cols and row.cols[k]
+        if c and c.var then
+            if c.comp then
+                vec = vec or Vector(0, 0, 0)
+                vec[c.comp] = c.default or 0
+            else
+                local set = ent["Set" .. c.var]
+                if set then set(ent, c.default or 0) end
+            end
+        end
+    end
+    if vec and row.cols.sx and ent["Set" .. row.cols.sx.var] then ent["Set" .. row.cols.sx.var](ent, vec) end
+    for _, w in pairs(row.words or {}) do
+        local set = ent["Set" .. w.var]
+        if set then set(ent, w.default or 0) end
+    end
+    if row.flag and ent["Set" .. row.flag.var] then ent["Set" .. row.flag.var](ent, row.flag.value == true) end
+end
+
+-- [set 2, RS.10] how an object looks: "solid" (the real object's picture, or the game's own draw), "holo" (see-through:
+-- a Shard Placement in Garry's Mod mode, gsa1_100_shards.md 2.2) or "hidden" (nothing: the invisible volumes; their
+-- outline while editing is gsa1_set_markers')
+function O.LookOf(ent)
+    local cls = ent and ent.GetClass and ent:GetClass() or ""
+    local c = O.BY_CLASS[cls]
+    if c and c.row and c.row.volume then return "hidden" end
+    if cls == "gsa1_shard_placement" then
+        return (CLIENT and GSA1.Char ~= nil) and "hidden" or "holo"
+    end
+    return "solid"
+end
+
+-- the row classes of a spawn-tab category, in O.ROWS's order (feat/cl_spawntab.lua's groups)
+function O.CategoryClasses(name)
+    local out, seen = {}, {}
+    for _, r in ipairs(O.ROWS) do
+        if r.category == name and not r.own and not seen[r.class] then
+            seen[r.class] = true
+            out[#out + 1] = r.class
+        end
+    end
+    return out
+end
+
+-- the pick hull of a row class (entity frame: x forward, y left, z up; HU). The game's local x is the entity's left, y
+-- up, z forward (cl_objects.lua / objects.cpp record_matrix). The volumes: the game's shape around the place, (size + 10)
+-- game units each way (READ func_8C02DD8E: CCL a, b, c = scl + 10; the box's half sizes, UNVERIFIED for the cylinder's
+-- height); the rest: boxes around the game's model, editing aids only (UNVERIFIED against the models)
+local U = 4
+local function vbox(fx, ly, uz) return Vector(-fx, -ly, -uz), Vector(fx, ly, uz) end
+function O.RowHull(cls, v)
+    v = v or { sx = 0, sy = 0, sz = 0 }
+    local function g(x) return math.max(1, (tonumber(x) or 0) + 10) * U end
+    if cls == "gsa1_vol_cube" then return vbox(g(v.sz), g(v.sx), g(v.sy)) end
+    if cls == "gsa1_vol_cylinder" then return vbox(g(v.sx), g(v.sx), g(v.sy)) end
+    if cls == "gsa1_vol_sphere" then return vbox(g(v.sx), g(v.sx), g(v.sx)) end
+    if cls == "gsa1_vol_wall" then return vbox(4, g(v.sx), g(v.sy)) end
+    if cls == "gsa1_obj_spring" then return Vector(-24, -24, 0), Vector(24, 24, 28) end
+    if cls == "gsa1_obj_spring_air" then return vbox(24, 24, 24) end
+    if cls == "gsa1_obj_spring_wide" then
+        local w = 24 * math.Clamp(tonumber(v.sx) or 1, 1, 16)
+        return Vector(-24, -w, 0), Vector(24, w, 28)
+    end
+    if cls == "gsa1_obj_dash" then return Vector(-40, -24, 0), Vector(40, 24, 8) end
+    if cls == "gsa1_obj_jump_panel" then return Vector(-28, -28, -4), Vector(28, 28, 16) end
+    if cls == "gsa1_obj_checkpoint" then return Vector(-12, -48, 0), Vector(12, 48, 112) end
+    if cls == "gsa1_obj_switch" then return Vector(-28, -28, 0), Vector(28, 28, 12) end
+    if cls == "gsa1_obj_switch_rings" or cls == "gsa1_obj_switch_rings_v" then
+        local l = 24 + U * math.max(math.abs(tonumber(v.sx) or 0), math.abs(tonumber(v.sy) or 0))
+        return vbox(l, l, l)
+    end
+    if cls == "gsa1_obj_spikes" then
+        local x = 20 * math.Clamp(math.floor(tonumber(v.sx) or 1), 1, 16)
+        local z = 20 * math.Clamp(math.floor(tonumber(v.sz) or 1), 1, 16)
+        return Vector(-z, -x, 0), Vector(z, x, 32)
+    end
+    if cls == "gsa1_obj_ironball" then
+        local r = 24 + U * (math.Clamp(math.abs(tonumber(v.sx) or 0), 5, 50) + 10)
+        return vbox(r, r, r)
+    end
+    if cls == "gsa1_obj_ironball_moving" then
+        return Vector(-32, -32, -32), Vector(32, 32, 32 + U * math.Clamp(tonumber(v.sx) or 0, 0, 1000))
+    end
+    if cls == "gsa1_obj_rocket_h" or cls == "gsa1_obj_rocket_v" then return Vector(-32, -32, 0), Vector(32, 32, 80) end
+    return vbox(24, 24, 24)
+end
 -- 0.9.5 (gsa1_095_plan.md 5.5, review R.10): a G-SA1 trigger box (GSA1Trigger: Board On / Off, a left board) carries
 -- GSA1Object for the collision and interaction scanners but is not one of these objects
 function O.IsObject(ent)
@@ -117,8 +623,9 @@ end
 -- client (GSA1.ConVar: nil on the server)
 O.cv = O.cv or {}
 local cv = O.cv
-cv.on = GSA1.ConVar("gsa1_set", 1, "Rings and item boxes in your game: 1 = the G-SA1 objects on the map run in your "
-    .. "character's world (the game's own rings and boxes); 0 = none (they are removed from your worlds)", 0, 1)
+cv.on = GSA1.ConVar("gsa1_set", 1, "G-SA1 objects in your game: 1 = the G-SA1 objects on the map run in your "
+    .. "character's world (the game's own rings, boxes, springs, panels and the rest); 0 = none (they are removed from your "
+    .. "worlds)", 0, 1)
 cv.draw = GSA1.ConVar("gsa1_set_draw", 1, "Draw the rings and item boxes (also in first person, whatever the Effects "
     .. "setting says); 0 = they still work, unseen", 0, 1)
 cv.ring_window = GSA1.ConVar("gsa1_set_ring_window", O.RING_WINDOW_DEFAULT, "Rings the game handles at once around your "
@@ -154,6 +661,12 @@ cv.markers = GSA1.ConVar("gsa1_set_markers", 1, "Show the objects' outlines whil
     .. "Gun (and, without a character, whenever the real objects' pictures are not shown)", 0, 1)
 cv.debug = GSA1.ConVar("gsa1_set_debug", 0, "Show the objects' range around your character and a line with the records "
     .. "and events (debugging)", 0, 1)
+-- 1.0.0-beta2 (plan 3.2 / 9, set 11.1: the third budget, libsa1's sa1_set_config.other_window; feature "objects" 4)
+O.OTHER_WINDOW_MIN, O.OTHER_WINDOW_MAX, O.OTHER_WINDOW_DEFAULT = 8, 256, 64
+cv.other_window = GSA1.ConVar("gsa1_set_other_window", O.OTHER_WINDOW_DEFAULT, "Other objects the game handles at once "
+    .. "around your character (springs, panels, invisible walls, checkpoints, hazards, rockets: the nearest first; spikes "
+    .. "and iron balls count more)", O.OTHER_WINDOW_MIN, O.OTHER_WINDOW_MAX)
+O.ROWS_FEATURE = 4               -- the module's feature "objects" version with the SET catalogue (types 5 ..)
 -- review R.15: GSA1.ConVar makes no userinfo ConVar (the server reads this one when you place a box) and takes only
 -- gsa1_ names (the sandbox limit is sbox_max<name>): both made here and listed in GSA1.CONVARS by hand
 if CLIENT then
@@ -185,6 +698,9 @@ if CLIENT and language and language.Add then
     language.Add("Cleaned_gsa1_objects", "Cleaned up the G-SA1 objects")
     language.Add("SBoxLimit_gsa1_objects", "You have reached the G-SA1 objects limit!")
     for _, c in ipairs(O.CLASSES) do language.Add(c.class, "G-SA1 " .. c.title) end
+    for _, r in ipairs(O.ROWS) do
+        if not r.own and r.id == (O.ROWS_BY_CLASS[r.class][1] or r).id then language.Add(r.class, "G-SA1 " .. r.title) end
+    end
 end
 
 -- the layout ------------------------------------------------------------------------------------------------------------
@@ -201,6 +717,12 @@ function O.Describe(ent)
     end
     if c.contents then
         d.contents = math.Clamp(math.floor(tonumber(ent.GetContents and ent:GetContents()) or O.DEFAULT_CONTENTS), 0, 8)
+    end
+    -- 1.0.0-beta2: a row class (O.ROWS): its row (the rocket's by its Armed box), the values as the row reads them
+    if c.row then
+        local v, row = O.RowValues(ent)
+        d.row, d.vals = row or c.row, v or { sx = 0, sy = 0, sz = 0, wx = 0, wy = 0, wz = 0 }
+        d.type = d.row.lib or c.type
     end
     return d
 end
@@ -350,6 +872,7 @@ O.PHYS_MAX = 2048                    -- HU: the physics box's half size at most 
 function O.Hull(d)
     local c = O.BY_CLASS[d.class or ""] or {}
     if c.mins then return Vector(c.mins), Vector(c.maxs) end
+    if c.row then return O.RowHull(c.class, d.vals) end        -- (1.0.0-beta2: the row classes)
     local r = (c.ring or 16) + O.PICK_PAD
     if d.type == O.TYPE.O_GRING and d.shape == 0 then
         local half = d.size * (d.count - 1) / 2 + r
@@ -477,6 +1000,7 @@ O.REACH = {              -- HU (gsa1_094_items.md 5.2, review R.3)
     magnet = 320,        -- the Magnetic Barrier pulls a ring from 50 units (200 HU); libsa1's set_test 'magnet' measured a
                          -- pulled ring caught 275 HU from its place while the character ran away (0.9.4 verifier): + margin
     magnet_att = 64,     -- the pulled ring (the attacker) at the touch
+    switch_body = 80,    -- 1.0.0-beta2: a switch pressed by standing on it (the game: within 7 units of its centre, 28 HU)
 }
 
 local function vdist(a, b)
@@ -557,6 +1081,10 @@ function O.CheckEvent(e, obj, hist, now, slack, ckind)
         if typ ~= T.ITEMBOX then return false, "only an item box on the ground breaks" end
         if obj.broken then return false, "it was broken already" end
         targets[1] = obj.pos
+    elseif kind == EV.TOGGLE then
+        -- 1.0.0-beta2: a switch pressed (on or off: e.bits 1 / 0); the touch near the switch as a box's
+        if typ ~= T.O_SWITCH then return false, "only a switch is pressed" end
+        targets[1] = obj.pos
     elseif kind == EV.USERBITS then
         if typ ~= T.O_GRING then return false, "only a ring line or circle has rings of its own" end
         local k = tonumber(e.index) or -1
@@ -593,7 +1121,7 @@ function O.CheckEvent(e, obj, hist, now, slack, ckind)
     local R = O.REACH
     local path_extra = 0             -- UNKNOWN: the touch is the object's place; the path must pass within the reach
     if cause == C.BODY then
-        local reach = rings and R.ring_body or R.box_body
+        local reach = rings and R.ring_body or (kind == EV.TOGGLE and R.switch_body) or R.box_body
         if nearest(touch) > reach then
             return false, string.format("the touch was %.0f units from it (at most %d)", nearest(touch), reach)
         end
@@ -642,6 +1170,25 @@ function O.CheckEvent(e, obj, hist, now, slack, ckind)
     return true, nil, add
 end
 
+-- the character kinds of the "Characters" menu (SA1_CHAR_* 0 .. 8; the titles of sh_config.lua's GSA1.CHARACTERS, one per
+-- kind: the first entry of each)
+O.KIND_FALLBACK = { [0] = "Sonic", [1] = "Dr. Eggman", [2] = "Tails", [3] = "Knuckles", [4] = "Tikal", [5] = "Amy",
+                    [6] = "E-102 Gamma", [7] = "Big", [8] = "Super Sonic" }
+function O.KindChoices()
+    local out = {}
+    for k = 0, 8 do
+        local title = O.KIND_FALLBACK[k]
+        for _, c in ipairs(GSA1.CHARACTERS or {}) do
+            if c.kind == k and not c.form and not c.secret then
+                title = c.title or title
+                break
+            end
+        end
+        out[#out + 1] = { kind = k, title = title }
+    end
+    return out
+end
+
 -- the context menu (properties: both realms) ----------------------------------------------------------------------------
 if properties and properties.Add then
     properties.Add("gsa1_contents", {
@@ -676,6 +1223,52 @@ if properties and properties.Add then
             if not properties.CanBeTargeted(ent, ply) or not self:Filter(ent, ply) then return end
             if v > 8 then return end
             ent:SetContents(v)
+        end,
+    })
+    -- 1.0.0-beta2 (plan 3.4, set 3.5): "Characters": which characters' worlds run the object (the NetworkVar Kinds, a mask
+    -- of 1 << SA1_CHAR_*; 0 = all, the default). One tick per character kind; all ticked = 0
+    properties.Add("gsa1_kinds", {
+        MenuLabel = "Characters",
+        Order = 602,
+        MenuIcon = "icon16/group.png",
+        Filter = function(self, ent, ply)
+            if not O.IsObject(ent) or not ent.GetKinds then return false end
+            if gamemode and gamemode.Call and not gamemode.Call("CanProperty", ply, "gsa1_kinds", ent) then return false end
+            return true
+        end,
+        MenuOpen = function(self, option, ent, tr)
+            local sub = option:AddSubMenu()
+            local mask = math.floor(tonumber(ent:GetKinds()) or 0)
+            if mask == 0 then mask = O.KINDS_ALL end
+            local all = sub:AddOption("Every character")
+            if all.SetChecked then all:SetChecked(mask == O.KINDS_ALL) end
+            if all.SetIsCheckable then all:SetIsCheckable(true) end
+            all.OnChecked = function(s, checked) if checked then self:SetKinds(ent, 0) end end
+            for _, k in ipairs(O.KindChoices()) do
+                local opt = sub:AddOption(k.title)
+                if opt.SetIsCheckable then opt:SetIsCheckable(true) end
+                if opt.SetChecked then opt:SetChecked(bit.band(mask, bit.lshift(1, k.kind)) ~= 0) end
+                opt.OnChecked = function(s, checked)
+                    local m = math.floor(tonumber(ent:GetKinds()) or 0)
+                    if m == 0 then m = O.KINDS_ALL end
+                    m = checked and bit.bor(m, bit.lshift(1, k.kind)) or bit.band(m, bit.bnot(bit.lshift(1, k.kind)))
+                    if m == O.KINDS_ALL then m = 0 end
+                    self:SetKinds(ent, m)
+                end
+            end
+        end,
+        Action = function(self, ent) end,
+        SetKinds = function(self, ent, v)
+            self:MsgStart()
+            net.WriteEntity(ent)
+            net.WriteUInt(v, 9)
+            self:MsgEnd()
+        end,
+        Receive = function(self, length, ply)
+            local ent = net.ReadEntity()
+            local v = net.ReadUInt(9)
+            if not properties.CanBeTargeted(ent, ply) or not self:Filter(ent, ply) then return end
+            ent:SetKinds(v)
         end,
     })
     properties.Add("gsa1_respawn", {

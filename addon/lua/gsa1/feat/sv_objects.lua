@@ -110,11 +110,30 @@ function O.ServerInit(ent)
     O.ApplyHull(ent)
 end
 
+-- 1.0.0-beta2: the NetworkVars that change a row class's hull (sh_objects.lua O.RowHull reads them)
+O.HULL_VARS = { Count = true, Spacing = true, Radius = true, SizeX = true, SizeY = true, SizeZ = true, XScale = true,
+                XLength = true, YLength = true, RLength = true, XNumber = true, ZNumber = true, ArmLength = true,
+                YTravelRange = true }
+
 -- a NetworkVar changed (gsa1_base.lua's notify, before the value is set): a new layout re-makes the hull next tick
 function O.OnVarChanged(ent, name, old, new)
-    if name == "Count" or name == "Spacing" or name == "Radius" then
+    if O.HULL_VARS[name] then
         if old ~= new then O.layoutDirty[ent] = true end
     end
+end
+
+-- 1.0.0-beta2: a new Jump Panel takes the next free panel number of the map's panels (0 .. 9; plan 3.4)
+function O.NextPanelNumber(except)
+    local used = {}
+    for e in pairs(O.all) do
+        if e ~= except and IsValid(e) and e.GetClass and e:GetClass() == "gsa1_obj_jump_panel" and e.GetPanelNumber then
+            used[math.floor(tonumber(e:GetPanelNumber()) or 0)] = true
+        end
+    end
+    for n = 0, 9 do
+        if not used[n] then return n end
+    end
+    return 9
 end
 
 -- may ply place an object of class cls now? (ok, why)
@@ -142,6 +161,11 @@ function O.ServerSpawn(ply, tr, cls)
     ent:SetPos(pos)
     ent:SetAngles(ang)
     local c = O.BY_CLASS[cls]
+    -- 1.0.0-beta2: a row class's defaults (sh_objects.lua O.ROWS), a Jump Panel's next free number
+    if c.row then
+        O.RowDefaults(ent, c.row)
+        if cls == "gsa1_obj_jump_panel" and ent.SetPanelNumber then ent:SetPanelNumber(O.NextPanelNumber(ent)) end
+    end
     if c.contents and ent.SetContents then
         local v = IsValid(ply) and ply.GetInfoNum and ply:GetInfoNum("gsa1_set_box_content", O.DEFAULT_CONTENTS) or
             O.DEFAULT_CONTENTS
@@ -244,7 +268,7 @@ O.counts = O.counts or { taken = 0, broken = 0, rings = 0, refused = 0 }
 -- one report e = {kind, index, bits, age, pos, cause, att} from ply about ent: applied (true) or refused (false, why)
 function O.ServerEvent(ply, ent, e)
     if not cv.sv_on:GetBool() then return false, "G-SA1 objects are off on this server" end
-    if not is_char(ply) then return false, "only a G-SA1 character takes rings and breaks boxes" end
+    if not is_char(ply) then return false, "only a G-SA1 character takes rings, breaks boxes and presses switches" end
     if not (IsValid(ent) and O.IsObject(ent)) then return false, "no such object" end
     local t = now()
     if not O.RateOk(ply, t) then return false, "too many reports at once" end
@@ -270,6 +294,13 @@ function O.ServerEvent(ply, ent, e)
         local k = e.index
         ent:SetTakenBits(O.BitsSet(ent:GetTakenBits(), k, bit.bor(O.BitsOf(ent, k), add)))
         O.counts.rings = O.counts.rings + 1
+    elseif e.kind == EV.TOGGLE then
+        -- 1.0.0-beta2: a switch pressed, its touch checked: the host state takes it from here (its flags by id, shared
+        -- or each player's own: gsa1_sv_set_switch_shared, feat/sv_objstate.lua) through the hook GSA1ObjectSwitch(ply,
+        -- ent, on, e); nothing of the entity changes here and no respawn is due
+        O.counts.switches = (O.counts.switches or 0) + 1
+        if hook and hook.Run then hook.Run("GSA1ObjectSwitch", ply, ent, (tonumber(e.bits) or 0) ~= 0, e) end
+        return true
     end
     respawn_due(ent)
     return true
@@ -364,7 +395,9 @@ concommand.Add("gsa1_sv_set_reset", function(ply)
     print(string.format("[G-SA1] %d objects reset by %s", n, IsValid(ply) and tostring(ply:Nick()) or "the console"))
 end, nil, "G-SA1: every taken ring and broken item box back (admins and the server's host)")
 
--- objects that existed before this file ran (a Lua refresh)
+-- objects that existed before this file ran (a Lua refresh); 1.0.0-beta2: the volumes are gsa1_vol_*
 if ents and ents.FindByClass then
-    for _, e in ipairs(ents.FindByClass("gsa1_obj_*")) do O.Register(e) end
+    for _, pat in ipairs({ "gsa1_obj_*", "gsa1_vol_*" }) do
+        for _, e in ipairs(ents.FindByClass(pat)) do O.Register(e) end
+    end
 end

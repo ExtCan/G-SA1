@@ -92,6 +92,56 @@ local tests, root = arg[1] or "tests", arg[2] or "addon/lua"
 local M = host_load(host_read(tests .. "/lua_mock.lua"), "lua_mock.lua")()
 M.root = root
 local check, info = M.check, M.info
+-- C2 (1.0.0-beta2; sadc build/research/plan100b2/r2/section.md 3): SHA-1 (FIPS 180-4) of a Lua string, for the numbers of the
+-- old releases' files stored in this test (LuaJIT's bit library, 32-bit words); slot_lines keeps a wheel file's slot lines,
+-- each cut to its first n tab columns
+local function sha1(msg)
+    local band, bor, bxor, bnot, rol, lshift, tobit = bit.band, bit.bor, bit.bxor, bit.bnot, bit.rol, bit.lshift, bit.tobit
+    local h0, h1, h2, h3, h4 = tobit(0x67452301), tobit(0xEFCDAB89), tobit(0x98BADCFE), tobit(0x10325476), tobit(0xC3D2E1F0)
+    local ml = #msg
+    local bits, tail = ml * 8, {}
+    for i = 7, 0, -1 do tail[#tail + 1] = string.char(math.floor(bits / 2 ^ (8 * i)) % 256) end
+    msg = msg .. "\128" .. string.rep("\0", (55 - ml) % 64) .. table.concat(tail)
+    local w = {}
+    for c = 1, #msg, 64 do
+        for i = 0, 15 do
+            local b1, b2, b3, b4 = string.byte(msg, c + 4 * i, c + 4 * i + 3)
+            w[i] = bor(lshift(b1, 24), lshift(b2, 16), lshift(b3, 8), b4)
+        end
+        for i = 16, 79 do w[i] = rol(bxor(w[i - 3], w[i - 8], w[i - 14], w[i - 16]), 1) end
+        local a, b, cc, dd, e = h0, h1, h2, h3, h4
+        for i = 0, 79 do
+            local f, k
+            if i < 20 then
+                f, k = bor(band(b, cc), band(bnot(b), dd)), 0x5A827999
+            elseif i < 40 then
+                f, k = bxor(b, cc, dd), 0x6ED9EBA1
+            elseif i < 60 then
+                f, k = bor(band(b, cc), band(b, dd), band(cc, dd)), 0x8F1BBCDC
+            else
+                f, k = bxor(b, cc, dd), 0xCA62C1D6
+            end
+            local t = tobit(rol(a, 5) + f + e + k + w[i])
+            e, dd, cc, b, a = dd, cc, rol(b, 30), a, t
+        end
+        h0, h1, h2, h3, h4 = tobit(h0 + a), tobit(h1 + b), tobit(h2 + cc), tobit(h3 + dd), tobit(h4 + e)
+    end
+    return bit.tohex(h0) .. bit.tohex(h1) .. bit.tohex(h2) .. bit.tohex(h3) .. bit.tohex(h4)
+end
+local function slot_lines(text, n)
+    local out = {}
+    for l in string.gmatch(text or "", "[^\n]+") do
+        if string.sub(l, 1, 1) ~= "#" and not string.match(l, "^version\t") then
+            local f = {}
+            for field in string.gmatch(l .. "\t", "([^\t]*)\t") do f[#f + 1] = field end
+            out[#out + 1] = table.concat(f, "\t", 1, math.min(n, #f)) .. "\n"
+        end
+    end
+    return table.concat(out)
+end
+check(sha1("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709" and sha1("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d" and
+    sha1("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "84983e441c3bd26ebaae4aa1f95129e5e54670f1",
+    "C2: the test's SHA-1 gives FIPS 180-4's three reference values (one block, the empty string, two blocks)")
 print("G-SA1 feat_wheel_test (Garry's Mod's LuaJIT " .. tostring(jit and jit.version) .. ")")
 
 local function done()
@@ -323,6 +373,7 @@ local WANT = {
     gsa1_wheel_font = { "0", 0, 3 },                -- 0.9.4b
     gsa1_wheel_hidden = { "0", 0, 1 }, gsa1_wheel_hide_key = { "0", 0, 511 }, gsa1_wheel_speed = { "1", 0.25, 4 },  -- 0.9.4e
     gsa1_wheel_ev = { "1", 0, 1 }, gsa1_wheel_ev_lift = { "1", 0, 1 },                                   -- round 100-EV
+    gsa1_wheel_ev_lines = { "1", 0, 4 },                                                                  -- 1.0.0-beta2
 }
 local bad = {}
 for name, w in pairs(WANT) do
@@ -334,10 +385,11 @@ end
 local mine = 0
 for name in pairs(GSA1.CONVARS) do if string.find(name, "^gsa1_wheel") then mine = mine + 1 end end
 table.sort(bad)
-check(#bad == 0 and mine == 21, "(1) 21 client settings with faces_wheel_plan.md 7.1's defaults (TAB, D-pad down, the left "
+check(#bad == 0 and mine == 22, "(1) 22 client settings with faces_wheel_plan.md 7.1's defaults (TAB, D-pad down, the left "
     .. "mouse button and LT, sensitivity 1, dead zone 0.5, keep 0.5 s, size 1, background 0.75, moving on, in the air off, "
     .. "tap off, the toast on, the read-only mirror; 0.9.4b: the font 0 = Roboto; 0.9.4e: hidden 0, no hide key, play rate "
-    .. "1; round 100-EV: the cutscene animations offered, lifted onto the floor)%s (%d)",
+    .. "1; round 100-EV: the cutscene animations offered, lifted onto the floor; 1.0.0-beta2: the cutscenes' lines in "
+    .. "English, 0-4)%s (%d)",
     #bad > 0 and (": wrong " .. table.concat(bad, " ")) or "", mine)
 
 -- the page: every setting has a control (vgui stand-ins record the calls)
@@ -406,13 +458,14 @@ if entry then
     -- the combo boxes that set a ConVar (OnSelect -> RunConsoleCommand)
     for _, P in ipairs(combos) do
         local before = { pad = M.convars.gsa1_wheel_pad.v, fpad = M.convars.gsa1_wheel_face_pad.v,
-                         font = M.convars.gsa1_wheel_font.v }
+                         font = M.convars.gsa1_wheel_font.v, lines = M.convars.gsa1_wheel_ev_lines.v }
         pcall(P.OnSelect, P, 1, "x", "8")
         if M.convars.gsa1_wheel_pad.v == "8" then bound.gsa1_wheel_pad = true end
         if M.convars.gsa1_wheel_face_pad.v == "8" then bound.gsa1_wheel_face_pad = true end
         if M.convars.gsa1_wheel_font.v == "8" then bound.gsa1_wheel_font = true end
+        if M.convars.gsa1_wheel_ev_lines.v == "8" then bound.gsa1_wheel_ev_lines = true end     -- (1.0.0-beta2)
         M.convars.gsa1_wheel_pad.v, M.convars.gsa1_wheel_face_pad.v = before.pad, before.fpad
-        M.convars.gsa1_wheel_font.v = before.font
+        M.convars.gsa1_wheel_font.v, M.convars.gsa1_wheel_ev_lines.v = before.font, before.lines
     end
     -- the page's own combos (character, face, group) took "8" too: back to a clean state
     M.files[W.FILE] = nil
@@ -852,6 +905,15 @@ check(grey40 ~= nil and grey40.gsa1Row and grey40.gsa1Row.greyed ~= nil and stri
     after40 == before40 and notusable == 35, "(12) owner answer FQ19: the rows that cannot play are listed greyed with "
     .. "the reason as the tooltip (\"%s\"), %d for Sonic, and a double-click does not put one on the wheel",
     grey40 and grey40.tooltip or "missing", notusable)
+-- C5 (1.0.0-beta2; the owner's answer 54): no SA Tools label in a row's tooltip, even from a module that still gives one (this mock gives every row
+-- the label "LABEL_<name>")
+local tips, labelled = 0, 0
+for _, l in ipairs(E.list.lines) do
+    if l.tooltip then tips = tips + 1 end
+    if string.find(l.tooltip or "", "LABEL_", 1, true) then labelled = labelled + 1 end
+end
+check(tips == #E.list.lines and tips > 0 and labelled == 0, "C5: no row's tooltip carries the catalogue's label (%d rows with a tooltip, %d with a "
+    .. "label; the mock gives every row one)", tips, labelled)
 W.ResetEntry("sonic")
 C = spawn("sonic")
 
@@ -1572,13 +1634,68 @@ W.ResetEntry("sonic")
 end
 -- 25. an old wheel file (0.9.4d: no speeds) loads as 1x; the 9th column; 0.9.4d's reader --------------------------------------
 do
-local old = table.concat({
-    "# G-SA1 emote wheel (0.9.4d)", "version\t1",
+-- C2 (1.0.0-beta2): 0.9.4d's own writer's file (build/release_0.9.4d's sh_wheel.lua W.Serialize of the wheel W094D below),
+-- stored here with its SHA-1 so a tree without the release (a scratch copy, the public repository, a clean clone) compares
+-- too; with the release here, its writer must make exactly this file again (below)
+local OLD_094D_SHA1 = "ed2e63cd01e9d174f413c6905c869e138bb247d2"
+local OLD_094D = table.concat({
+    "# G-SA1 emote wheel - written by Q menu > Options > G-SA1 > Emote wheel; one line per slot, tab-separated:",
+    "# entry  page  slot  body  name  face  options  label",
+    "#   entry    a GSA1.CHARACTERS name: sonic tails knuckles amy gamma big supersonic supersonic_general",
+    "#   page     1-4 and slot 1-8 (1 = up, then clockwise); page 0 slot 0 = the centre (its body is always \"-\")",
+    "#   body     a<row> (an action row) | x<extra> (an extra motion) | stop | - (no body animation)",
+    "#   name     the body's internal name (\"-\" for stop / -): the key is used while its entry has this name, else the name",
+    "#            finds the entry again (a renumbered row; names are not unique, so never the name alone); a name found",
+    "#            nowhere is kept in the file and shown as \"missing: <name>\"",
+    "#   face     a face animation's name in face_anims.txt, or \"-\"",
+    "#   options  comma list (loop: loop it; nohold: \"Hold the last pose\" off) or \"-\"",
+    "#   label    reserved for custom names (later); empty",
+    "version\t1",
     "sonic\t1\t1\ta75\ts_kimepose0\tHappy\t-\t",
     "sonic\t1\t2\ta3\ts_wait3\t-\tloop\t",
     "sonic\t1\t3\ta26\ts_rollfly\tSurprised\tnohold\t",
+    "sonic\t1\t4\t-\t-\t-\t-\t",
+    "sonic\t1\t5\t-\t-\t-\t-\t",
+    "sonic\t1\t6\t-\t-\t-\t-\t",
+    "sonic\t1\t7\t-\t-\t-\t-\t",
+    "sonic\t1\t8\t-\t-\t-\t-\t",
+    "sonic\t2\t1\t-\t-\t-\t-\t",
+    "sonic\t2\t2\t-\t-\t-\t-\t",
+    "sonic\t2\t3\t-\t-\t-\t-\t",
+    "sonic\t2\t4\t-\t-\t-\t-\t",
+    "sonic\t2\t5\t-\t-\t-\t-\t",
+    "sonic\t2\t6\t-\t-\t-\t-\t",
+    "sonic\t2\t7\t-\t-\t-\t-\t",
+    "sonic\t2\t8\t-\t-\t-\t-\t",
+    "sonic\t3\t1\t-\t-\t-\t-\t",
+    "sonic\t3\t2\t-\t-\t-\t-\t",
+    "sonic\t3\t3\t-\t-\t-\t-\t",
+    "sonic\t3\t4\t-\t-\t-\t-\t",
+    "sonic\t3\t5\t-\t-\t-\t-\t",
+    "sonic\t3\t6\t-\t-\t-\t-\t",
+    "sonic\t3\t7\t-\t-\t-\t-\t",
+    "sonic\t3\t8\t-\t-\t-\t-\t",
+    "sonic\t4\t1\t-\t-\t-\t-\t",
+    "sonic\t4\t2\t-\t-\t-\t-\t",
+    "sonic\t4\t3\t-\t-\t-\t-\t",
+    "sonic\t4\t4\t-\t-\t-\t-\t",
+    "sonic\t4\t5\t-\t-\t-\t-\t",
+    "sonic\t4\t6\t-\t-\t-\t-\t",
+    "sonic\t4\t7\t-\t-\t-\t-\t",
+    "sonic\t4\t8\t-\t-\t-\t-\t",
     "sonic\t0\t0\t-\t-\tBlink\t-\t",
 }, "\n") .. "\n"
+local function W094D(Wx)
+    local w4 = Wx.EmptyWheel()
+    w4.pages[1][1] = { body = "a75", name = "s_kimepose0", face = "Happy" }
+    w4.pages[1][2] = { body = "a3", name = "s_wait3", loop = true }
+    w4.pages[1][3] = { body = "a26", name = "s_rollfly", face = "Surprised", nohold = true }
+    w4.centre.face = "Blink"
+    return w4
+end
+local old = OLD_094D
+check(sha1(old) == OLD_094D_SHA1 and #slot_lines(old, 8) > 0, "(25) C2: the stored copy of 0.9.4d's writer's file is intact "
+    .. "(SHA-1 %s)", sha1(old))
 M.files[W.FILE] = old
 W.data = nil
 W.Load()
@@ -1611,10 +1728,22 @@ check(all1 and e25 and e25[3] == "a3" and e25[4] == 0x100 and e25[5] == 1 and sa
     "(25) a 0.9.4d wheel file without speeds loads as 1x everywhere (slot 2 plays Emote(a3, LOOP, %s)) and its slot lines "
     .. "print back unchanged; the 9th column \"0.5\" reads 0.5, \"1\" nothing; 8, \"fast\", -1 and 1e1 are bad lines (%d of 4)",
     tostring(e25 and e25[5]), b2)
--- 0.9.4d's own reader takes a file with rates (it reads columns 1-8): loaded in a sandbox from the frozen release
+-- 0.9.4d's own reader takes a file with rates (it reads columns 1-8): loaded in a sandbox from the frozen release.
+-- C2 (1.0.0-beta2): what it keeps of the new writer's file (its own writer's output after reading it, made by the release)
+-- is stored as numbers: the SHA-1 of that whole file and of its slot lines. Every tree compares the new writer's slot lines,
+-- cut to the 8 columns 0.9.4d reads, with the stored number; with the release here its reader runs too.
+local R094D_SHA1, R094D_SLOTS_SHA1 = "4d0ce33680460510912d05638d0ade6acd27566d", "0c23aa287ba34cc97a5d2f43f19fb8e76c251868"
+local wr = W.EmptyWheel()
+wr.pages[1][1] = { body = "a75", name = "s_kimepose0", face = "Happy", speed = 2 }
+wr.pages[1][2] = { body = "a3", name = "s_wait3", loop = true, speed = 0.5 }
+local newText = W.Serialize({ sonic = wr })
+check(sha1(slot_lines(newText, 8)) == R094D_SLOTS_SHA1 and string.find(newText, "\t2\n", 1, true) ~= nil,
+    "(25) C2: the new writer's file with rates, cut to the 8 columns 0.9.4d's reader reads, is what 0.9.4d's reader kept of it "
+    .. "(slot lines SHA-1 %s, stored from build/release_0.9.4d)", sha1(slot_lines(newText, 8)))
 local oldsrc = host_read(tests .. "/../build/release_0.9.4d/addon/lua/gsa1/feat/sh_wheel.lua")
 if not oldsrc then
-    info("build/release_0.9.4d/addon/lua/gsa1/feat/sh_wheel.lua is not here: 0.9.4d's reader is not checked")
+    info("build/release_0.9.4d is not here: 0.9.4d's writer and reader are compared through the file and the numbers stored "
+        .. "in this test")
 else
     local mine = GSA1
     local W2
@@ -1624,16 +1753,18 @@ else
         W2 = GSA1.Wheel
     end)
     GSA1 = mine
-    local wr = W.EmptyWheel()
-    wr.pages[1][1] = { body = "a75", name = "s_kimepose0", face = "Happy", speed = 2 }
-    wr.pages[1][2] = { body = "a3", name = "s_wait3", loop = true, speed = 0.5 }
-    local newText = W.Serialize({ sonic = wr })
     local o, ob = nil, -1
     if okOld and W2 and W2.Parse then o, ob = W2.Parse(newText) end
+    local back = (o and W2.Serialize) and W2.Serialize(o) or ""
     check(okOld and o and ob == 0 and o.sonic and o.sonic.pages[1][1].body == "a75" and o.sonic.pages[1][1].face == "Happy" and
-        o.sonic.pages[1][2].loop == true and string.find(newText, "\t2\n", 1, true) ~= nil,
+        o.sonic.pages[1][2].loop == true and string.find(newText, "\t2\n", 1, true) ~= nil and sha1(back) == R094D_SHA1 and
+        sha1(slot_lines(back, 8)) == R094D_SLOTS_SHA1,
         "(25) 0.9.4d's reader (the frozen release's sh_wheel.lua) takes a file with rates: %s bad lines, the slots kept "
-        .. "(it ignores the 9th column)%s", tostring(ob), okOld and "" or (": " .. tostring(errOld)))
+        .. "(it ignores the 9th column); what it writes back has the stored SHA-1 (%s)%s", tostring(ob), sha1(back),
+        okOld and "" or (": " .. tostring(errOld)))
+    local made = (okOld and W2 and W2.Serialize) and W2.Serialize({ sonic = W094D(W2) }) or ""
+    check(made == OLD_094D and sha1(made) == OLD_094D_SHA1, "(25) C2: 0.9.4d's own writer makes exactly the stored copy "
+        .. "(SHA-1 %s)", sha1(made))
 end
 M.files[W.FILE] = nil
 W.data = nil
@@ -1855,10 +1986,64 @@ check(b26 == 0 and p26.sonic and p26.sonic.pages[1][4].body == "e6" and p26.soni
     e_by_name.key == "e6" and string.find(out26, "e<n> (a cutscene animation", 1, true) ~= nil,
     "(26) an e<n> line parses (0 bad), prints back the same, resolves by key; a key whose entry has another name (e99) "
     .. "falls back by the name ev0003_2; the header documents e<n>")
--- a 0.9.9g file: written by 0.9.9g's own reader / writer when the frozen release is here, else a copy of its format
+-- a 0.9.9g file. C2 (1.0.0-beta2): 0.9.9g's own writer's file (build/release_0.9.9g's sh_wheel.lua W.Serialize of its
+-- default Sonic wheel with two slots changed) is stored here with its SHA-1, so a tree without the release compares too; with
+-- the release here its writer must make exactly this file again, and its reader counts an e<n> line as a bad line
 do
+    local GOLDEN_099G = table.concat({
+        "# G-SA1 emote wheel - written by Q menu > Options > G-SA1 > Emote wheel; one line per slot, tab-separated:",
+        "# entry  page  slot  body  name  face  options  label  [speed]",
+        "#   entry    a GSA1.CHARACTERS name: sonic tails knuckles amy gamma big supersonic supersonic_general",
+        "#   page     1-4 and slot 1-8 (1 = up, then clockwise); page 0 slot 0 = the centre (its body is always \"-\")",
+        "#   body     a<row> (an action row) | x<extra> (an extra motion) | stop | - (no body animation)",
+        "#   name     the body's internal name (\"-\" for stop / -): the key is used while its entry has this name, else the name",
+        "#            finds the entry again (a renumbered row; names are not unique, so never the name alone); a name found",
+        "#            nowhere is kept in the file and shown as \"missing: <name>\"",
+        "#   face     a face animation's name in face_anims.txt, or \"-\"",
+        "#   options  comma list (loop: loop it; nohold: \"Hold the last pose\" off) or \"-\"",
+        "#   label    reserved for custom names (later); empty",
+        "#   speed    (G-SA1 0.9.4e, only when not 1) the slot's play rate: 0.25-4 times the game's rate; absent = 1",
+        "version\t1",
+        "sonic\t1\t1\ta75\ts_kimepose0\tHappy\t-\t",
+        "sonic\t1\t2\ta3\ts_wait3\t-\t-\t",
+        "sonic\t1\t3\ta5\ts_wait_a1\tBlink\t-\t",
+        "sonic\t1\t4\ta26\ts_rollfly\tSurprised\t-\t",
+        "sonic\t1\t5\ta70\ts_zitabata\tShock\t-\t",
+        "sonic\t1\t6\ta81\ts_furatsuki0\tEyes closed\t-\t",
+        "sonic\t1\t7\ta84\ts_awa0\t-\t-\t",
+        "sonic\t1\t8\ta47\ts_tukamari0\t-\t-\t",
+        "sonic\t2\t1\t-\t-\t-\t-\t",
+        "sonic\t2\t2\t-\t-\t-\t-\t",
+        "sonic\t2\t3\ta3\ts_wait3\t-\tloop\t\t2",
+        "sonic\t2\t4\tx0\tm_taiki0\t-\tnohold\t",
+        "sonic\t2\t5\t-\t-\t-\t-\t",
+        "sonic\t2\t6\t-\t-\t-\t-\t",
+        "sonic\t2\t7\t-\t-\t-\t-\t",
+        "sonic\t2\t8\t-\t-\t-\t-\t",
+        "sonic\t3\t1\t-\t-\t-\t-\t",
+        "sonic\t3\t2\t-\t-\t-\t-\t",
+        "sonic\t3\t3\t-\t-\t-\t-\t",
+        "sonic\t3\t4\t-\t-\t-\t-\t",
+        "sonic\t3\t5\t-\t-\t-\t-\t",
+        "sonic\t3\t6\t-\t-\t-\t-\t",
+        "sonic\t3\t7\t-\t-\t-\t-\t",
+        "sonic\t3\t8\t-\t-\t-\t-\t",
+        "sonic\t4\t1\t-\t-\t-\t-\t",
+        "sonic\t4\t2\t-\t-\t-\t-\t",
+        "sonic\t4\t3\t-\t-\t-\t-\t",
+        "sonic\t4\t4\t-\t-\t-\t-\t",
+        "sonic\t4\t5\t-\t-\t-\t-\t",
+        "sonic\t4\t6\t-\t-\t-\t-\t",
+        "sonic\t4\t7\t-\t-\t-\t-\t",
+        "sonic\t4\t8\t-\t-\t-\t-\t",
+        "sonic\t0\t0\t-\t-\tHappy\t-\t",
+    }, "\n") .. "\n"
+    local GOLDEN_099G_SHA1 = "e7181c2426854f6ef80c3add264421f191d4723a"
+    local golden = GOLDEN_099G
+    check(sha1(golden) == GOLDEN_099G_SHA1, "(26) C2: the stored copy of 0.9.9g's writer's file is intact (SHA-1 %s)",
+        sha1(golden))
     local oldsrc = host_read(tests .. "/../build/release_0.9.9g/addon/lua/gsa1/feat/sh_wheel.lua")
-    local golden, W2
+    local W2, made
     local mine = GSA1
     if oldsrc then
         local okOld = pcall(function()
@@ -1871,12 +2056,13 @@ do
             local wg = W2.DefaultWheel("sonic")
             wg.pages[2][3] = { body = "a3", name = "s_wait3", loop = true, speed = 2 }
             wg.pages[2][4] = { body = "x0", name = "m_taiki0", nohold = true }
-            golden = W2.Serialize({ sonic = wg })
+            made = W2.Serialize({ sonic = wg })
         end
+        check(made == GOLDEN_099G and sha1(made or "") == GOLDEN_099G_SHA1, "(26) C2: 0.9.9g's own writer (the frozen "
+            .. "release's sh_wheel.lua) makes exactly the stored copy (SHA-1 %s)", sha1(made or ""))
     else
-        info("build/release_0.9.9g/addon/lua/gsa1/feat/sh_wheel.lua is not here: the golden file is this test's copy")
-        golden = table.concat({ "# G-SA1 emote wheel (0.9.9g)", "version\t1", "sonic\t1\t1\ta75\ts_kimepose0\tHappy\t-\t",
-            "sonic\t2\t3\ta3\ts_wait3\t-\tloop\t\t2", "sonic\t0\t0\t-\t-\tHappy\t-\t" }, "\n") .. "\n"
+        info("build/release_0.9.9g is not here: the 0.9.9g file is the copy stored in this test (its SHA-1 checked); 0.9.9g's "
+            .. "reader is not run")
     end
     local pg, bg = W.Parse(golden)
     local back = W.Serialize(pg)
@@ -1894,8 +2080,8 @@ do
     end
     check(bg == 0 and same and slots >= 3 and (W2 == nil or downgrade == "1"),
         "(26) a 0.9.9g wheel file (%s) reads (0 bad lines) and its %d slot lines print back unchanged; 0.9.9g's reader counts "
-        .. "an e<n> line as %s bad line (dropped on a downgrade: the release notes)", oldsrc and "made by 0.9.9g's own "
-        .. "sh_wheel.lua" or "the test's copy", slots, downgrade)
+        .. "an e<n> line as %s bad line (dropped on a downgrade: the release notes)", made and "made by 0.9.9g's own "
+        .. "sh_wheel.lua, equal to the stored copy" or "the stored copy of 0.9.9g's writer's file", slots, downgrade)
 end
 -- the waiting rule, pure
 local a1, s1 = W.EvWait({ at = 10 }, 10.1, false)
@@ -2038,6 +2224,544 @@ W.ResetHave()
 W.lists = {}
 W.evWait = nil
 R.state = {}
+end
+-- 27. 1.0.0-beta2 (sadc docs/research/gsa1_100_b2.md M-5; gsa1_100_photo.md 4.4, 6.5, 6.8 with RX.13): the cast's wheel seams -
+--   GSA1.WheelTarget (your own character by default; a replacement opens the wheel on its answer and plays there, the
+--   followers' hook not asked; an error in it counts as the default); the slot body "file" (parsed and written back
+--   unchanged; without W.FileBody, or a name it does not know, kept and shown as "missing: <name>"; with it shown by its
+--   title and played through W.FileBody.Play, never gsa1.Emote; asked with its folder, W.AnimFolder); W.Resolve never by a
+--   file's name; W.FileNameSafe; the followers' gate "file"; the page's hooks GSA1WheelPageExtra / GSA1WheelPageRefresh and
+--   E.AssignFile.
+do
+if not GSA1.Char then spawn("sonic") end
+local C27 = GSA1.Char
+local prevTarget = GSA1.WheelTarget
+check(type(prevTarget) == "function" and prevTarget() == C27 and W.Target() == C27,
+    "(27) GSA1.WheelTarget is there and answers your own character by default")
+-- a replacement: a stand-in member (Knuckles, id 77)
+local member = { id = 77, name = "knuckles", kind = 3, title = "Knuckles", def = {} }
+local hooked = 0
+local hookFn = function() hooked = hooked + 1 end
+W.ON_PLAYED[#W.ON_PLAYED + 1] = hookFn
+GSA1.WheelTarget = function() return member end
+W.data = {}
+W.lists = {}
+W.playing = nil
+reset_calls()
+open()
+local onMember = W.open == true and W.char == member and W.entry == "knuckles"
+W.sel = 1
+release()
+local em = emotes()
+local playedOnMember = #em == 1 and em[1][2] == 77 and em[1][3] == "a39"
+-- nobody: the wheel stays shut
+GSA1.WheelTarget = function() return nil end
+open()
+local shutNil = W.open == false
+release()
+-- an error: the default, said once
+GSA1.WheelTarget = function() error("a test's error") end
+local errTarget = W.Target()
+GSA1.WheelTarget = prevTarget
+for i = #W.ON_PLAYED, 1, -1 do
+    if W.ON_PLAYED[i] == hookFn then table.remove(W.ON_PLAYED, i) end
+end
+check(onMember and playedOnMember and hooked == 0 and shutNil and errTarget == C27 and
+    log_has("error in GSA1.WheelTarget %(your own character is used%)"),
+    "(27) a replaced GSA1.WheelTarget: TAB opens Knuckles' wheel on the member (%s) and plays its slot there (%s), the "
+    .. "followers' hook not asked (%d); nil keeps it shut (%s); an error counts as your own character, said in the log",
+    tostring(onMember), em[1] and (tostring(em[1][2]) .. " " .. tostring(em[1][3])) or "none", hooked, tostring(shutNil))
+
+-- the file body in the file
+local FLINE = "sonic\t1\t5\tfile\tGangnam Style Knuckles.saanim\t-\tloop\t\t2"
+local pf, bf = W.Parse(FLINE .. "\n" .. "sonic\t1\t6\tfile\t-\t-\t-\t\n")
+local outf = W.Serialize(pf)
+local fslot = pf.sonic and pf.sonic.pages[1][5]
+check(bf == 0 and fslot ~= nil and fslot.body == "file" and fslot.name == "Gangnam Style Knuckles.saanim" and fslot.loop == true
+    and fslot.speed == 2 and string.find(outf, FLINE .. "\n", 1, true) ~= nil and
+    string.find(outf, "sonic\t1\t6\tfile\t-\t-\t-\t\n", 1, true) ~= nil and
+    string.find(outf, "| file (an animation file", 1, true) ~= nil,
+    "(27) a file body parses (%d bad lines) and prints back unchanged (its name, loop and 2x kept; one without a name "
+    .. "too); the header documents it", bf)
+-- without W.FileBody: kept and shown as missing; nothing plays
+W.FileBody = nil
+local listS = W.ListOf("sonic")
+local t0 = W.SlotText(fslot, listS, 40, "sonic")
+local e0, why0 = W.SlotEntry(fslot, listS, "sonic")
+reset_calls()
+local p0 = W.PlayBody(C27, fslot, 1, 5, "a test", nil, "sonic")
+check(t0 == "missing: Gangnam Style Knuckles.saanim" and e0 == nil and why0 == t0 and p0 == false and #emotes() == 0 and
+    W.Resolve(listS, "file", "s_wait3") == nil,
+    "(27) without the animation files' entry point a file slot shows \"%s\", plays nothing (no module call), and W.Resolve "
+    .. "never finds a file by its name (s_wait3 is a row's name)", t0)
+-- with a stand-in W.FileBody
+local asked, playedF = {}, {}
+W.FileBody = {
+    Resolve = function(entry, name, folder)
+        asked[#asked + 1] = { entry, name, folder }
+        if name == "dance.saanim" then return { name = name, frames = 120, play = "once" } end
+        return nil
+    end,
+    Play = function(Cx, e, flags, rate, how)
+        playedF[#playedF + 1] = { Cx and Cx.id, e.name, e.key, flags, rate, how and how.entry, how and how.page, how and how.s }
+        return true
+    end,
+}
+local dslot = { body = "file", name = "dance.saanim" }
+local tD = W.SlotText(dslot, listS, 40, "sonic")
+local tM = W.SlotText({ body = "file", name = "nope.saanim" }, listS, 40, "sonic")
+reset_calls()
+W.playing = nil
+local pD = W.PlayBody(C27, dslot, 2, 4, "a test", nil, "sonic")
+local pl = W.playing
+local pf1 = playedF[1]
+check(tD == "dance" and tM == "missing: nope.saanim" and pD == true and #emotes() == 0 and pf1 ~= nil and pf1[1] == C27.id and
+    pf1[2] == "dance.saanim" and pf1[3] == "file" and pf1[4] == G.EMOTE.HOLD and pf1[5] == 1 and pf1[6] == "sonic" and
+    pf1[7] == 2 and pf1[8] == 4 and pl and pl.key == "file:dance.saanim" and asked[1] and asked[1][3] == "sonic" and
+    log_has("played dance%.saanim %(#file%) from page 2 slot 4"),
+    "(27) with W.FileBody: the slot shows its title (%s), an unknown name \"%s\"; the play goes to W.FileBody.Play with the "
+    .. "wheel's flags (HOLD for a pose), rate and place, never to gsa1.Emote; W.playing %s; asked in the folder %s",
+    tD, tM, pl and pl.key or "nil", asked[1] and tostring(asked[1][3]) or "nil")
+-- the folders: whose files a wheel asks for (photo 6.5); eggman and tikal only their own
+local folders = {}
+for _, nm in ipairs({ "sonic", "supersonic", "supersonic_general", "tails", "knuckles", "amy", "gamma", "big", "eggman",
+                      "tikal" }) do
+    folders[#folders + 1] = nm .. "=" .. tostring(W.AnimFolder(nm))
+end
+local skinOK = true
+for _, id in ipairs(GSA1.Skins and GSA1.Skins.ORDER or {}) do
+    local sk = GSA1.Skins.SKINS[id]
+    if sk and sk.base == "sonic" and W.EntryOf(id) and W.AnimFolder(id) ~= "sonic" then skinOK = false end
+end
+asked = {}
+W.SlotText(dslot, nil, 40, "eggman")
+W.SlotText(dslot, nil, 40, "tikal")
+check(table.concat(folders, " ") == "sonic=sonic supersonic=sonic supersonic_general=sonic tails=tails knuckles=knuckles "
+    .. "amy=amy gamma=gamma big=big eggman=eggman tikal=tikal" and skinOK and asked[1] and asked[1][3] == "eggman" and
+    asked[2] and asked[2][3] == "tikal",
+    "(27) W.AnimFolder: %s; every skin of Sonic in \"sonic\"; a file slot on Eggman's and Tikal's wheels asks only their "
+    .. "own folders (%s, %s)", table.concat(folders, " "), asked[1] and tostring(asked[1][3]) or "nil",
+    asked[2] and tostring(asked[2][3]) or "nil")
+-- an error in the entry point: missing, said once
+W.FileBody = { Resolve = function() error("a test's error") end }
+local tE = W.SlotText(dslot, listS, 40, "sonic")
+check(tE == "missing: dance.saanim" and log_has("error in the animation files' W%.FileBody%.Resolve"),
+    "(27) an error in W.FileBody.Resolve: the slot shows \"%s\", one log line", tE)
+-- RX.13: names that may be looked up
+local safe = {}
+for _, nm in ipairs({ "ok.saanim", "pose.saanim.dat", "a/b.saanim", "..\\x.saanim", "c:x.saanim", "x\ty.saanim",
+                      string.rep("a", 90) .. ".saanim", "noext", "" }) do
+    safe[#safe + 1] = W.FileNameSafe(nm) and "1" or "0"
+end
+check(table.concat(safe) == "110000000", "(27) W.FileNameSafe (RX.13): .saanim and .saanim.dat names only; a path "
+    .. "character, \"..\", a tab, more than 96 characters or no ending matches nothing (%s)", table.concat(safe))
+-- the followers' gate
+local fgate
+for _, g in ipairs(W.PLAY_GATES or {}) do
+    if g.name == "file" then fgate = g.gate end
+end
+local efile = { file = true, key = "file", name = "dance.saanim" }
+check(fgate ~= nil and fgate({ id = 5 }, efile) ~= nil and fgate(C27, efile) == nil and fgate({ id = 5 }, { key = "a3" }) == nil,
+    "(27) the gate \"file\": a follower skips an animation file with a reason (%s); your own character and rows pass",
+    fgate and tostring(fgate({ id = 5 }, efile)) or "no gate")
+-- the page's hooks and E.AssignFile
+W.FileBody = nil
+local extra, refreshed = nil, 0
+hook.Add("GSA1WheelPageExtra", "b2_wheel_test", function(p, Ed) extra = { p, Ed } end)
+hook.Add("GSA1WheelPageRefresh", "b2_wheel_test", function(Ed) if Ed == W.editor then refreshed = refreshed + 1 end end)
+if entry then
+    build_page()
+    local gotExtra = extra ~= nil and extra[1] == panel and extra[2] == E
+    local r0 = refreshed
+    E.SetEntry("sonic")
+    E.SetPage(2)
+    E.Select(3)
+    local okA = E.AssignFile("dance.saanim")
+    local s23 = W.data.sonic and W.data.sonic.pages[2][3]
+    check(gotExtra and refreshed > r0 and okA and s23 and s23.body == "file" and s23.name == "dance.saanim" and
+        string.find(M.files[W.FILE] or "", "sonic\t2\t3\tfile\tdance.saanim\t-\t-\t\n", 1, true) ~= nil and E.sel == 4,
+        "(27) the page runs GSA1WheelPageExtra(panel, E) once built and GSA1WheelPageRefresh(E) on every refresh (%d); "
+        .. "E.AssignFile puts the file into the selected slot (body file, its name; saved) and selects the next",
+        refreshed - r0)
+end
+hook.Remove("GSA1WheelPageExtra", "b2_wheel_test")
+hook.Remove("GSA1WheelPageRefresh", "b2_wheel_test")
+W.data = {}
+M.files[W.FILE] = nil
+W.Load()
+W.playing = nil
+W.lists = {}
+reset_calls()
+end
+-- 28. 1.0.0-beta2 (sadc docs/research/emotes_ev.md 16.3.5-16.3.7, 16.6 H6-H8 with RY.7; the owner's answer 11): the cutscenes'
+--   lines through a mock of the module's feature "emote" 5, with MADE-UP lines (never the game's). H6: the page opens on Sonic
+--   and asks for his cutscenes' lines (EmoteLinesLoad), reads them at 4 Hz in the background (EmoteLines), then the Cutscene
+--   list's labels carry the start of each first line, the label under it the whole first line, the Line column the line beside
+--   each animation in the cutscene shown (its home under "All cutscenes"), the tooltips the whole line with how it sits; the
+--   open list's choices get the whole line; the list is never rebuilt while open; French; W.BuildPicker the same; the
+--   self-check line once a language; gsa1_wheel_ev_lines 0 asks for no load. H7: a marker in every made-up line reaches none
+--   of file.Write, file.Append, the log, SetClipboardText, net, print, Msg, MsgC and the text cache (feat/cl_text.lua T.Make,
+--   T.queue, T.Get, T.Draw) through the page, the picker, a wheel save, a slot assignment, "Copy name" and the map's end. H8:
+--   a beta-1 wheel file (the frozen 1.0.0-beta1b2 writer's, stored with its SHA-1 like C2's) reads and prints back unchanged.
+do
+local MARK = "ZQX7MARK"            -- a made-up marker in every made-up line
+local base28 = LISTS["0:0"]
+local function evrow(key, idx, name, frames, ev, order, cast, events, line, how, byev)
+    return { key = key, source = 2, index = idx, name = name, frames = frames, play = "once", group = "cutscene", class = 15,
+             flags = 0x100, dup = 0, dup_key = "", event = ev, event_order = order, cast = cast, events = events, pace = 1,
+             lift = 0, notes = "", ready = false, label = "", line = line, line_how = how, lines_by_event = byev }
+end
+local EV28 = {
+    evrow("e0", 0, "ev0001_1", 15, 1, 1, { "sonic" }, { 1, 3 }, 0, 4, { [1] = { line = 0, how = 4 }, [3] = { line = 2, how = 3 } }),
+    evrow("e5", 5, "ev0003_1", 15, 3, 1, { "sonic", "tails" }, { 3 }, 4, 1, { [3] = { line = 4, how = 1 } }),
+    evrow("e6", 6, "ev0003_2", 30, 3, 2, { "sonic", "tails" }, { 3 }, 0, 2, { [3] = { line = 0, how = 2 } }),
+    evrow("e7", 7, "ev0012_1", 20, 0x12, 1, { "sonic" }, { 0x12 }, -1, 0, {}),
+}
+local l28 = { n = base28.n + #EV28 }
+for i = 1, base28.n do l28[i] = base28[i] end
+for i, r in ipairs(EV28) do l28[base28.n + i] = r end
+LISTS["0:0"] = l28
+local NL = { [1] = 2, [3] = 5 }    -- made-up line counts; EV0012 has none
+local loaded, loads = {}, {}
+local function made(ev, lang, i)
+    return string.format("Made-up line %d of %s, language %d %s\nits second row", i, W.EvName(ev), lang, MARK)
+end
+local function made_short(ev, lang, i) return string.format("Made-up %d %s %d %s...", i, W.EvName(ev), lang, MARK) end
+local oldFeat28 = G.FEATURES.emote
+G.FEATURES.emote = 5
+G.EMOTE.SOURCE_EVENT, G.EMOTE.EVENT, G.EMOTE.CLASS_EVENT, G.EMOTE.COPT_LIFT = 2, 2, 15, 10
+G.EmoteEventLoad = function() return true end
+G.EmoteEventReady = function() return false end
+G.EmoteLinesLoad = function(ev)
+    loads[#loads + 1] = ev
+    if not NL[ev] then return nil, "no lines", "not_found" end
+    return true
+end
+G.EmoteLines = function(ev)
+    if not NL[ev] then return nil, "no lines", "not_found" end
+    if not loaded[ev] then return nil, "not loaded yet", "not_loaded" end
+    return NL[ev]
+end
+G.EmoteLine = function(ev, lang, i)
+    if not (loaded[ev] and NL[ev] and i >= 0 and i < NL[ev] and lang >= 1 and lang <= 4) then return nil, "no", "bad_argument" end
+    return made(ev, lang, i), made_short(ev, lang, i)
+end
+G.EmoteLinesInfo = function(ev)
+    return { status = loaded[ev] and "loaded" or "not_loaded", lines = NL[ev] or 0, bytes = 99,
+             dropped = { [1] = 0, [2] = 2, [3] = 0, [4] = 1 }, why = "" }
+end
+W.ResetHave()
+W.lists, W.evLines, W.linesRead = {}, {}, nil
+M.convars.gsa1_wheel_ev_lines.v = "1"
+
+-- H7's spies, from here to the end of the actions
+local leaks, clipped = {}, nil
+local function spy(where, ...)
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        local vals = type(v) == "table" and v or { v }
+        for _, x in pairs(vals) do
+            if type(x) == "string" and string.find(x, MARK, 1, true) then leaks[where] = (leaks[where] or 0) + 1 end
+        end
+    end
+end
+local keep = { print = print, Msg = Msg, MsgC = MsgC, fw = file.Write, fa = file.Append, clip = SetClipboardText,
+               net = {}, dm = DermaMenu }
+for _, k in ipairs({ "Start", "WriteString", "WriteData", "SendToServer", "Send", "Broadcast" }) do keep.net[k] = net[k] end
+print = function(...) spy("print", ...) return keep.print(...) end
+Msg = function(...) spy("Msg", ...) if keep.Msg then return keep.Msg(...) end end
+MsgC = function(...) spy("MsgC", ...) if keep.MsgC then return keep.MsgC(...) end end
+file.Write = function(n, data) spy("file.Write", n, data) return keep.fw(n, data) end
+file.Append = function(n, data) spy("file.Append", n, data) return keep.fa(n, data) end
+SetClipboardText = function(t)
+    spy("SetClipboardText", t)
+    clipped = t
+end
+for k, fn in pairs(keep.net) do net[k] = function(...) spy("net", ...) if fn then return fn(...) end end end
+-- the text cache: the addon's own feat/cl_text.lua when it loads here, else a stand-in with the same four entries
+local T = GSA1.Text
+local tload = T ~= nil
+if not T then
+    tload = pcall(M.load, "gsa1/feat/sh_text.lua") and pcall(M.load, "gsa1/feat/cl_text.lua")
+    T = GSA1.Text
+end
+local realT = tload and T ~= nil and type(T.Make) == "function" and type(T.Get) == "function" and type(T.Draw) == "function"
+if not realT then
+    GSA1.Text = { queue = {}, Make = function() end, Get = function() end, Draw = function() end }
+    T = GSA1.Text
+end
+local keepT = { Make = T.Make, Get = T.Get, Draw = T.Draw, queue = T.queue }
+T.Make = function(...) spy("T.Make", ...) return keepT.Make(...) end
+T.Get = function(...) spy("T.Get", ...) return keepT.Get(...) end
+T.Draw = function(...) spy("T.Draw", ...) return keepT.Draw(...) end
+T.queue = setmetatable({}, { __newindex = function(t, k, v)
+    spy("T.queue", v)
+    rawset(t, k, v)
+end })
+-- "Copy name": a stand-in of Garry's Mod's DermaMenu that keeps its options
+local menuOpts = {}
+DermaMenu = function()
+    local m = {}
+    function m:AddOption(text, fn) menuOpts[#menuOpts + 1] = { text, fn } return m end
+    function m:Open() end
+    return m
+end
+
+-- H6: the page opens on Sonic: his cutscenes are asked for, read in the background
+loads = {}
+build_page()
+E.SetEntry("sonic")
+local asked = table.concat(loads, ",")
+frames(20)
+local pendingLine = W.LinesStatusLine()
+local labelsBefore = {}
+for _, ch in ipairs(E.evCombo and E.evCombo.choices or {}) do labelsBefore[#labelsBefore + 1] = ch[1] end
+loaded[1], loaded[3] = true, true
+frames(20)
+GSA1.LogFlush()
+local logNow = M.files["gsa1/log.txt"] or ""
+local selfEn = select(2, string.gsub(logNow, "cutscene lines: 2 of 2 cutscenes read for Sonic %(English%), 0 bytes dropped", ""))
+E.SetGroup("cutscene")
+local lab3, lab12, lab1
+for _, ch in ipairs(E.evCombo.choices or {}) do
+    if string.find(ch[1], "EV0003 - Sonic's story - with Tails (3)", 1, true) then lab3 = ch[1] end
+    if string.find(ch[1], "EV0012", 1, true) then lab12 = ch[1] end
+    if string.find(ch[1], "EV0001", 1, true) then lab1 = ch[1] end
+end
+local noLinesBefore = true
+for _, t in ipairs(labelsBefore) do
+    if string.find(t, MARK, 1, true) then noLinesBefore = false end
+end
+check(asked == "1,3,18" and string.find(pendingLine, "dialogue lines: 0 of 2 cutscenes read (reading)", 1, true) ~= nil and
+    noLinesBefore and lab3 == "EV0003 - Sonic's story - with Tails (3) - \"" .. made_short(3, 1, 0) .. "\"" and lab1 ~= nil and
+    lab1 == "EV0001 - Sonic's story (1) - \"" .. made_short(1, 1, 0) .. "\"" and lab12 ~= nil and
+    not string.find(lab12, " - \"", 1, true) and selfEn == 1,
+    "(28) H6: the page asks for Sonic's cutscenes' lines (%s) and reads them in the background (%s); then the Cutscene list "
+    .. "has each first line's start (EV0003, EV0001), EV0012 (no lines) none; the self-check line once", asked,
+    pendingLine)
+-- the label under the list, the Line column, the tooltips
+E.SetEv(3)
+local function row_of(name)
+    for _, ln in ipairs(E.list.lines or {}) do
+        if ln.gsa1Row and ln.gsa1Row.name == name then return ln end
+    end
+end
+local r5, r6, r0 = row_of("ev0003_1"), row_of("ev0003_2"), row_of("ev0001_1")
+local underOK = E.evLineText == "First line: " .. made(3, 1, 0)
+local colOK = r5 and r6 and r0 and r5.cols[8] == made_short(3, 1, 4) and r6.cols[8] == made_short(3, 1, 0) and
+    r0.cols[8] == made_short(3, 1, 2)
+local tipOK = r5 and r6 and r0 and string.find(r5.tooltip or "", made(3, 1, 4) .. "\" (said as it starts)", 1, true) and
+    string.find(r6.tooltip or "", made(3, 1, 0) .. "\" (said next)", 1, true) and
+    string.find(r0.tooltip or "", made(3, 1, 2) .. "\" (said before it)", 1, true)
+E.SetEv(nil)
+local h0 = row_of("ev0001_1")
+local homeOK = h0 and h0.cols[8] == made_short(1, 1, 0) and string.find(h0.tooltip or "", "(the cutscene's first line)", 1, true)
+E.SetGroup("All")
+local plainRow = row_of("s_wait3")
+E.SetGroup("cutscene")
+check(underOK and colOK and tipOK and homeOK and plainRow and plainRow.cols[8] == "",
+    "(28) H6: under the list the chosen cutscene's whole first line (EV0003); the Line column has the line beside each "
+    .. "animation in EV0003 (#1 line 4, #2 line 0, EV0001 #1 line 2) and under \"All cutscenes\" its home's; the tooltips "
+    .. "the whole line with \"said as it starts\", \"said next\", \"said before it\", \"the cutscene's first line\"; a "
+    .. "row that is no cutscene animation has an empty Line")
+-- the open list's choices, and never rebuilt while open
+local optA = { GetText = function() return "All cutscenes" end, SetTooltip = function(self, t) self.tip = t end }
+local opt3 = { GetText = function() return lab3 end, SetTooltip = function(self, t) self.tip = t end }
+local fakeMenu = { GetCanvas = function() return { GetChildren = function() return { optA, opt3 } end } end }
+local ntips = E.ChoiceTips(fakeMenu)
+E.evCombo.choices = { { "sentinel" } }
+E.evCombo.IsMenuOpen = function() return true end
+E.LinesChanged()
+local keptWhileOpen = #E.evCombo.choices == 1 and E.evPendingFill == true
+E.evCombo.IsMenuOpen = function() return false end
+E.evCombo.Think(E.evCombo)
+check(ntips == 1 and opt3.tip == made(3, 1, 0) and optA.tip == nil and keptWhileOpen and #E.evCombo.choices > 1 and
+    E.evPendingFill == nil,
+    "(28) H6: the open Cutscene list's choice gets its whole first line as a tooltip (%d); a reading that ends while the "
+    .. "list is open waits (%s) and the list is made again once it is shut", ntips, tostring(keptWhileOpen))
+-- French
+RunConsoleCommand("gsa1_wheel_ev_lines", "2")
+frames(20)
+GSA1.LogFlush()
+logNow = M.files["gsa1/log.txt"] or ""
+local selfFr = select(2, string.gsub(logNow, "cutscene lines: 2 of 2 cutscenes read for Sonic %(French%), 4 bytes dropped", ""))
+local fr3
+for _, ch in ipairs(E.evCombo.choices or {}) do
+    if string.find(ch[1], "EV0003", 1, true) then fr3 = ch[1] end
+end
+check(selfFr == 1 and fr3 ~= nil and string.find(fr3, made_short(3, 2, 0), 1, true) ~= nil and
+    string.find(table.concat(W.StatusLines(E), "\n"), "dialogue lines: 2 of 2 cutscenes read for Sonic (French)", 1, true),
+    "(28) H6: French: the lists in French, the self-check line for French once (with its 4 dropped bytes), the status line")
+-- W.BuildPicker
+made = {}
+local pp = standin("DForm")
+local picked28
+local P28 = W.BuildPicker(pp, "sonic", function(r) picked28 = r end)
+P28.SetEv(3)
+local pr6
+for _, ln in ipairs(P28.list.lines or {}) do
+    if ln.gsa1Row and ln.gsa1Row.name == "ev0003_2" then pr6 = ln end
+end
+local pc3
+for _, ch in ipairs(P28.combo.choices or {}) do
+    if string.find(ch[1], "EV0003", 1, true) then pc3 = ch[1] end
+end
+check(pr6 and pr6.cols[6] == made_short(3, 2, 0) and string.find(pr6.tooltip or "", "(said next)", 1, true) and pc3 and
+    string.find(pc3, made_short(3, 2, 0), 1, true) ~= nil,
+    "(28) H6: W.BuildPicker (photo mode's Animation Player) shows the same: the combo's first lines, the Line column, the "
+    .. "tooltip's words")
+-- H7: a wheel save, a slot assignment, "Copy name", the map's end
+E.SetEntry("sonic")
+E.SetGroup("cutscene")
+E.SetEv(3)
+E.SetPage(3)
+E.Select(1)
+local rA = row_of("ev0003_2")
+local assigned = rA and E.Assign(rA.gsa1Row)
+W.Save()
+menuOpts = {}
+if rA then E.Menu(rA.gsa1Row) end
+for _, o in ipairs(menuOpts) do
+    if o[1] == "Copy name" then o[2]() end
+end
+local ok7 = pcall(W.HUDPaint)
+GSA1.LogFlush()
+M.hooks.ShutDown.gsa1_wheel_lines()
+local emptied = next(W.evLines) == nil and W.linesRead == nil
+-- the spies off
+print, Msg, MsgC, file.Write, file.Append, SetClipboardText, DermaMenu = keep.print, keep.Msg, keep.MsgC, keep.fw, keep.fa,
+    keep.clip, keep.dm
+for k, fn in pairs(keep.net) do net[k] = fn end
+T.Make, T.Get, T.Draw, T.queue = keepT.Make, keepT.Get, keepT.Draw, keepT.queue
+local logAll = M.files["gsa1/log.txt"] or ""
+local inFiles = {}
+for name, data in pairs(M.files) do
+    if type(data) == "string" and string.find(data, MARK, 1, true) then inFiles[#inFiles + 1] = name end
+end
+local where = {}
+for k, n in pairs(leaks) do where[#where + 1] = k .. " " .. n end
+table.sort(where)
+check(assigned and clipped == "ev0003_2" and ok7 and emptied and #where == 0 and #inFiles == 0 and
+    not string.find(logAll, MARK, 1, true) and string.find(M.files[W.FILE] or "", "sonic\t3\t1\te6\tev0003_2\t", 1, true),
+    "(28) H7: the marker of the made-up lines reaches none of file.Write, file.Append, the log, SetClipboardText (\"Copy "
+    .. "name\" copies the internal name %s), net, print, Msg, MsgC, the text cache's T.Make, T.queue, T.Get, T.Draw (%s); "
+    .. "the wheel file keeps the slot's key and name; at the map's end nothing of the lines is kept%s", tostring(clipped),
+    realT and "feat/cl_text.lua's own" or "a stand-in", #where > 0 and (": LEAKED " .. table.concat(where, ", ")) or
+    (#inFiles > 0 and (": in " .. table.concat(inFiles, ", ")) or ""))
+-- gsa1_wheel_ev_lines 0: no load at all
+RunConsoleCommand("gsa1_wheel_ev_lines", "0")
+loads = {}
+W.evLines, W.linesRead = {}, nil
+build_page()
+E.SetEntry("sonic")
+E.SetEntry("tails")
+E.SetEntry("sonic")
+frames(20)
+E.SetGroup("cutscene")
+local anyLine = false
+for _, ch in ipairs(E.evCombo.choices or {}) do
+    if string.find(ch[1], " - \"", 1, true) then anyLine = true end
+end
+local hidden = false
+for _, c in ipairs(E.lineColumn and E.lineColumn.calls or {}) do
+    if c[1] == "SetFixedWidth" and c[2] == 0 then hidden = true end
+end
+check(#loads == 0 and not anyLine and string.find(W.LinesStatusLine(), "dialogue lines: off", 1, true) ~= nil and hidden,
+    "(28) H6: \"Cutscene dialogue in the lists\" Off asks for no load (%d), shows no line and hides the Line column", #loads)
+RunConsoleCommand("gsa1_wheel_ev_lines", "1")
+-- H8: a beta-1 wheel file (the frozen 1.0.0-beta1b2 writer's: its e<n> slots, a rate, nohold), stored with its SHA-1
+do
+    local GOLDEN_B1B2 = table.concat({
+        "# G-SA1 emote wheel - written by Q menu > Options > G-SA1 > Emote wheel; one line per slot, tab-separated:",
+        "# entry  page  slot  body  name  face  options  label  [speed]",
+        "#   entry    a GSA1.CHARACTERS name: sonic tails knuckles amy gamma big supersonic supersonic_general",
+        "#   page     1-4 and slot 1-8 (1 = up, then clockwise); page 0 slot 0 = the centre (its body is always \"-\")",
+        "#   body     a<row> (an action row) | x<extra> (an extra motion) | e<n> (a cutscene animation, G-SA1 1.0.0) | stop | -",
+        "#   name     the body's internal name (\"-\" for stop / -): the key is used while its entry has this name, else the name",
+        "#            finds the entry again (a renumbered row; names are not unique, so never the name alone); a name found",
+        "#            nowhere is kept in the file and shown as \"missing: <name>\"",
+        "#   face     a face animation's name in face_anims.txt, or \"-\"",
+        "#   options  comma list (loop: loop it; nohold: \"Hold the last pose\" off) or \"-\"",
+        "#   label    reserved for custom names (later); empty",
+        "#   speed    (G-SA1 0.9.4e, only when not 1) the slot's play rate: 0.25-4 times the game's rate; absent = 1",
+        "version\t1",
+        "sonic\t1\t1\ta75\ts_kimepose0\tHappy\t-\t",
+        "sonic\t1\t2\ta3\ts_wait3\t-\t-\t",
+        "sonic\t1\t3\ta5\ts_wait_a1\tBlink\t-\t",
+        "sonic\t1\t4\ta26\ts_rollfly\tSurprised\t-\t",
+        "sonic\t1\t5\ta70\ts_zitabata\tShock\t-\t",
+        "sonic\t1\t6\ta81\ts_furatsuki0\tEyes closed\t-\t",
+        "sonic\t1\t7\ta84\ts_awa0\t-\t-\t",
+        "sonic\t1\t8\ta47\ts_tukamari0\t-\t-\t",
+        "sonic\t2\t1\te6\tev0003_2\t-\tloop\t",
+        "sonic\t2\t2\te0\tev0001_1\t-\t-\t\t0.5",
+        "sonic\t2\t3\ta3\ts_wait3\t-\tnohold\t\t2",
+        "sonic\t2\t4\t-\t-\t-\t-\t",
+        "sonic\t2\t5\t-\t-\t-\t-\t",
+        "sonic\t2\t6\t-\t-\t-\t-\t",
+        "sonic\t2\t7\t-\t-\t-\t-\t",
+        "sonic\t2\t8\t-\t-\t-\t-\t",
+        "sonic\t3\t1\t-\t-\t-\t-\t",
+        "sonic\t3\t2\t-\t-\t-\t-\t",
+        "sonic\t3\t3\t-\t-\t-\t-\t",
+        "sonic\t3\t4\t-\t-\t-\t-\t",
+        "sonic\t3\t5\t-\t-\t-\t-\t",
+        "sonic\t3\t6\t-\t-\t-\t-\t",
+        "sonic\t3\t7\t-\t-\t-\t-\t",
+        "sonic\t3\t8\t-\t-\t-\t-\t",
+        "sonic\t4\t1\t-\t-\t-\t-\t",
+        "sonic\t4\t2\t-\t-\t-\t-\t",
+        "sonic\t4\t3\t-\t-\t-\t-\t",
+        "sonic\t4\t4\t-\t-\t-\t-\t",
+        "sonic\t4\t5\t-\t-\t-\t-\t",
+        "sonic\t4\t6\t-\t-\t-\t-\t",
+        "sonic\t4\t7\t-\t-\t-\t-\t",
+        "sonic\t4\t8\t-\t-\t-\t-\t",
+        "sonic\t0\t0\t-\t-\tHappy\t-\t",
+    }, "\n") .. "\n"
+    local GOLDEN_B1B2_SHA1 = "7e083813a685db127011cc32a0b9f64a0c61d677"
+    local src = host_read(tests .. "/../build/release_1.0.0-beta1b2/addon/lua/gsa1/feat/sh_wheel.lua")
+    local madeB
+    if src then
+        local mine = GSA1
+        local okB = pcall(function()
+            GSA1 = { CHARACTERS = mine.CHARACTERS }
+            host_load(src, "sh_wheel_b1b2.lua")()
+            local W2 = GSA1.Wheel
+            local w = W2.DefaultWheel("sonic")
+            w.pages[2][1] = { body = "e6", name = "ev0003_2", loop = true }
+            w.pages[2][2] = { body = "e0", name = "ev0001_1", speed = 0.5 }
+            w.pages[2][3] = { body = "a3", name = "s_wait3", nohold = true, speed = 2 }
+            madeB = W2.Serialize({ sonic = w })
+        end)
+        GSA1 = mine
+        check(okB and madeB == GOLDEN_B1B2 and sha1(madeB or "") == GOLDEN_B1B2_SHA1, "(28) H8: 1.0.0-beta1b2's own writer "
+            .. "(the frozen release's sh_wheel.lua) makes exactly the stored copy (SHA-1 %s)", sha1(madeB or ""))
+    else
+        info("build/release_1.0.0-beta1b2 is not here: the beta-1 file is the copy stored in this test (its SHA-1 checked)")
+    end
+    local pb, bb = W.Parse(GOLDEN_B1B2)
+    local backB = W.Serialize(pb)
+    local sameB, nB = true, 0
+    for l in string.gmatch(GOLDEN_B1B2, "[^\n]+") do
+        if string.sub(l, 1, 6) == "sonic\t" then
+            nB = nB + 1
+            if not string.find(backB, l .. "\n", 1, true) then sameB = false end
+        end
+    end
+    check(sha1(GOLDEN_B1B2) == GOLDEN_B1B2_SHA1 and bb == 0 and sameB and nB == 33,
+        "(28) H8: a beta-1 wheel file (%s; SHA-1 %s) reads (%d bad lines) and its %d slot lines print back unchanged",
+        madeB and "made by 1.0.0-beta1b2's own sh_wheel.lua" or "the stored copy", sha1(GOLDEN_B1B2), bb, nB)
+end
+LISTS["0:0"] = base28
+G.FEATURES.emote = oldFeat28
+G.EmoteLinesLoad, G.EmoteLines, G.EmoteLine, G.EmoteLinesInfo = nil, nil, nil, nil
+G.EmoteEventLoad, G.EmoteEventReady = nil, nil
+W.ResetHave()
+W.lists, W.evLines, W.linesRead = {}, {}, nil
+M.files[W.FILE] = nil
+W.Load()
+reset_calls()
 end
 GSA1.LogFlush()
 local errs = {}

@@ -248,7 +248,9 @@ int main(int argc, char **argv)
     for (const char *f : {"Board", "BoardPush", "BoardFree", "BoardState", "BoardSounds", "BoardInfo"}) {
         fns = fns && g.tab->field(f).type == Type::Function;
     }
-#if defined(SA1_PREVIEW_BOARD)
+#if defined(SA1_PREVIEW_BOARD) && defined(SA1_API_SET_CATALOGUE)
+    const double want_preview = 3.0;    // 1.0.0-beta2: PreviewAdd's raw words wx / wy / wz (bind_preview.cpp)
+#elif defined(SA1_PREVIEW_BOARD)
     const double want_preview = 2.0;
 #else
     const double want_preview = 1.0;

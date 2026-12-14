@@ -157,6 +157,50 @@ function V.Need(t, p1, state)
     return D
 end
 
+-- 1.0.0-beta2: a row type's description (feat/sh_objects.lua O.ROWS: springs, panels, checkpoints, hazards, rockets): its
+-- params as the game reads them (a rocket's target: 0, set 11.2 rule 5) and its raw words, so a copy's spikes and an iron
+-- ball's spin are the world's (feature "preview" 3). The invisible volumes have no picture
+function V.RowPictured(t)
+    if not (GSA1.HasFeature == nil or GSA1.HasFeature("preview", 3)) then return false end
+    if not V.types and gsa1.PreviewTypes then
+        local ok, ty = pcall(gsa1.PreviewTypes)
+        V.types = ok and type(ty) == "table" and ty or false
+    end
+    local e = V.types and V.types[t]
+    return e ~= nil and e.available ~= false
+end
+
+function V.NeedRow(t, vals, row, state)
+    local p1, p2, p3 = vals.sx or 0, vals.sy or 0, vals.sz or 0
+    local rel = row and row.cols and row.cols.sx and row.cols.sx.unit == "rel"
+    if rel then p1, p2, p3 = 0, 0, 0 end
+    local w = row and row.words or NONE
+    local wx, wy, wz = w.wx and vals.wx or nil, w.wy and vals.wy or nil, w.wz and vals.wz or nil
+    state = state or 1
+    local key = string.format("r%d:%.4f:%.4f:%.4f:%s:%s:%s:%d", t, p1, p2, p3, tostring(wx), tostring(wy), tostring(wz),
+        state)
+    local D = V.descs[key]
+    if not D then
+        D = { key = key, type = t, p1 = p1, p2 = p2, p3 = p3, wx = wx, wy = wy, wz = wz, row = true, state = state, gen = -1,
+              batches = { count = 0 }, mats = {}, logoMats = {}, meshes = {}, used = now_s(), born = now_s() }
+        V.descs[key] = D
+    end
+    D.used = V.now or now_s()
+    return D
+end
+
+-- the angles a row type's picture is drawn with (the libsa1 copy is drawn in object space: the host turns it): the
+-- entity's full rotation, its yaw alone ("-Y-", "WY-" rows: the rockets, the ring lines, the spikes), or without the
+-- axes the game reads as words (the iron ball's spin word: its yaw is not used)
+function V.RowAngles(row, ang)
+    local r = row and row.rot or NONE
+    local p, y, ro = ang.p, ang.y, ang.r
+    if r[1] ~= "E" then p = 0 end
+    if r[2] ~= "E" and r[2] ~= "Y" then y = 0 end
+    if r[3] ~= "E" then ro = 0 end
+    return Angle(p, y, ro)
+end
+
 local function free_meshes(D)
     for i, im in pairs(D.meshes) do
         if im and im.Destroy then im:Destroy() end
@@ -195,6 +239,9 @@ local function add_copy(D, now)
     if (D.retry or 0) > now then return false end
     addDesc.kind, addDesc.type, addDesc.state = D.kind or V.kind or 0, D.type, D.state
     addDesc.params[1] = D.p1
+    -- (1.0.0-beta2: a row type's other params and raw words; nil / 0 for the rings and boxes, as before)
+    addDesc.params[2], addDesc.params[3] = D.p2 or 0, D.p3 or 0
+    addDesc.wx, addDesc.wy, addDesc.wz = D.wx, D.wy, D.wz
     local id, err, code = gsa1.PreviewAdd(addDesc)
     if id then
         D.id, D.gen, D.ready, D.built, D.err = id, -1, false, false, nil
@@ -341,6 +388,16 @@ local function layout(E, ent, d, pos, ang)
         items[1] = { t = T.ITEMBOX, record = 0, bit = 0, off = Vector(0, 0, 0) }
     elseif d.type == T.ITEMBOX_AIR then
         items[1] = { t = T.ITEMBOX_AIR, record = 0, bit = 0, off = Vector(0, 0, 0), rot = true }
+    elseif d.row and d.type > T.ITEMBOX_AIR then
+        -- 1.0.0-beta2: a row type with a showcase in this build: one picture; a volume none (the outline while
+        -- editing); a type without a showcase: its outline (E.nopic)
+        E.nopic = nil
+        if d.row.volume then return items end
+        if not V.RowPictured(d.type) then
+            E.nopic = true
+            return items
+        end
+        items[1] = { t = d.type, record = 0, bit = 0, off = Vector(0, 0, 0), rowang = V.RowAngles(d.row, ang), row = d.row }
     end
     return items
 end
@@ -349,6 +406,12 @@ end
 local function moved(E, d, pos, ang, kind)
     local s = E.s
     if not s then return true end
+    -- 1.0.0-beta2: a row type's values (O.RowValues) as well
+    local v, sv = d.vals, E.sv
+    if v and not (sv and sv[1] == v.sx and sv[2] == v.sy and sv[3] == v.sz and sv[4] == v.wx and sv[5] == v.wy and
+        sv[6] == v.wz) then
+        return true
+    end
     return s[1] ~= kind or s[2] ~= d.type or s[3] ~= d.count or s[4] ~= d.size or s[5] ~= d.shape or s[6] ~= d.contents or
         math.abs(s[7] - pos.x) > 0.01 or math.abs(s[8] - pos.y) > 0.01 or math.abs(s[9] - pos.z) > 0.01 or
         math.abs(s[10] - ang.p) > 0.01 or math.abs(s[11] - ang.y) > 0.01 or math.abs(s[12] - ang.r) > 0.01
@@ -442,6 +505,8 @@ local function update_entity(idx, rec, C, now, eye, dist2, mode, editing, stamp)
         E.items = layout(E, ent, d, pos, ang)
         E.s = E.items and { kind, d.type, d.count, d.size, d.shape, d.contents, pos.x, pos.y, pos.z, ang.p, ang.y, ang.r } or
             nil
+        local v = d.vals
+        E.sv = v and { v.sx, v.sy, v.sz, v.wx, v.wy, v.wz } or nil
         E.pos, E.ang = Vector(pos), Angle(ang)
         E.light = nil                   -- placed or moved: sampled again
     end
@@ -450,6 +515,8 @@ local function update_entity(idx, rec, C, now, eye, dist2, mode, editing, stamp)
         E.wait = true                   -- (its ring places are not there: the outline until they are)
         return
     end
+    -- (1.0.0-beta2: without a character, a row type without a showcase keeps its outline)
+    if E.nopic and mode == 1 then E.wait = true end
     local T = O.TYPE
     -- the state: the server's, and this client's own take until the server's state says so
     local p = V.pending[idx]
@@ -525,6 +592,14 @@ local function update_entity(idx, rec, C, now, eye, dist2, mode, editing, stamp)
                 D = Dring
             elseif it.t == T.ITEMBOX then
                 D = V.Need(T.ITEMBOX, d.contents, broken and 3 or 1)
+            elseif it.row then
+                -- 1.0.0-beta2: a row type (its description made once per layout, looked up again if it was retired)
+                D = it.D
+                if not D or V.descs[D.key] ~= D then
+                    D = V.NeedRow(it.t, d.vals, it.row, 1)
+                    it.D = D
+                end
+                D.used = now
             else
                 D = V.Need(T.ITEMBOX_AIR, d.contents, 1)
             end
@@ -537,7 +612,7 @@ local function update_entity(idx, rec, C, now, eye, dist2, mode, editing, stamp)
             pic.D = D
             if not D.ready then E.wait = true end
             pic.pos:SetUnpacked(x, y, z)
-            pic.ang = it.rot and E.ang or nil
+            pic.ang = it.rowang or (it.rot and E.ang) or nil
             if not D.anchorFrame or D.anchorFrame ~= V.frameNo then
                 D.anchorFrame = V.frameNo
                 D.anchor = D.anchor or Vector()

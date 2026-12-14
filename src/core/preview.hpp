@@ -56,6 +56,10 @@ struct Desc {
     float params[3] = {0, 0, 0};        // as sa1_set_record.params (SA1 units)
     uint32_t state = 1;                 // SA1_SET_STATE_PRESENT [| SA1_SET_STATE_BROKEN]
     uint32_t user_bits = 0;             // O_GRING: its taken rings
+    // 1.0.0-beta2 (libsa1's SA1_API_SET_CATALOGUE, set 11.2 rule 5): the raw rotation words, as sa1_set_record's, so a
+    // copy's spikes and an iron ball's spin are the world's
+    uint32_t words_set = 0;             // SA1_SET_REC_RAW_X | _Y | _Z
+    uint16_t words[3] = {0, 0, 0};
 };
 
 struct Copy {

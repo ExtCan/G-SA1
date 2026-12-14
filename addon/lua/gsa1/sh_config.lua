@@ -1,7 +1,7 @@
 -- G-SA1 shared configuration: constants, character names, ConVars, network strings.
 GSA1 = GSA1 or {}
 
-GSA1.VERSION = "1.0.0-beta1b2"
+GSA1.VERSION = "1.0.0-beta2"
 GSA1.REQUIRED_API = 6          -- gsa1.API_VERSION the addon is written for
 GSA1.SCALE = 4.0               -- Hammer units per SA1 unit (libsa1's Source preset)
 GSA1.MODULE = "gsa1"           -- require("gsa1") -> garrysmod/lua/bin/gmcl_gsa1_<platform>.dll
@@ -24,8 +24,11 @@ GSA1.CHARACTERS = {
     { kind = 5, name = "amy",      title = "Amy" },
     { kind = 6, name = "gamma",    title = "E-102 Gamma" },
     { kind = 7, name = "big",      title = "Big" },
-    { kind = 1, name = "eggman",   title = "Dr. Eggman", nowheel = true, airEndsNothing = true },
-    { kind = 4, name = "tikal",    title = "Tikal", nowheel = true, airEndsNothing = true },
+    -- 1.0.0-beta2 (sadc docs/research/emotes_ev.md 16.2.3; the owner's answer 10): wheelIfListed - Dr. Eggman and Tikal have an emote
+    -- wheel of their own when the module lists their animations (feat/sh_wheel.lua W.HasWheel: on the client only when gsa1.EmoteList of
+    -- their kind is not empty; the server keeps them as listed). nowheel stays beside it for whatever reads only nowheel: wheelIfListed wins
+    { kind = 1, name = "eggman",   title = "Dr. Eggman", nowheel = true, wheelIfListed = true, airEndsNothing = true },
+    { kind = 4, name = "tikal",    title = "Tikal", nowheel = true, wheelIfListed = true, airEndsNothing = true },
     { kind = 8, name = "supersonic", title = "Super Sonic (Vs. Perfect Chaos)" },
     { kind = 0, name = "supersonic_general", title = "Super Sonic (General Gameplay)", form = "general" },
     -- 0.9.9f, 1.0.0 (sadc docs/research/gsa1_100_select.md 4.1; master D13): the skins' rows (form "skin": Sonic's world wearing another model) come only from feat/sh_skins.lua's K.Register, which puts

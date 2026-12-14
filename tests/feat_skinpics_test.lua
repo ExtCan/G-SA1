@@ -8,6 +8,10 @@
 --       the reports turned into e.picks, the lines and the Mods page's rows (Sets, Choose, Line, HudPosition), the re-make at once, the rescan.
 --   GL2 (A STAND-IN: tests/lua_mock_rt.lua's render-target pixel model): cl_textures.lua's T.DropArchive and the generation in a file skin's render-target
 --       names, Metal's and Mecha's names unchanged, and the mismatch texts without texel values for a file skin's archive.
+--   GL-1c (1.0.0-beta2, beta 1c's part, lane b2-1c-gsa1; sadc build/research/plan100b2/1c section 7): a custom skin's Super Sonic pictures with a module that draws them (skin_file 2;
+--       feat/cl_skinsfile.lua's F.Has1c / F.SuperWanted / F.SuperBody stood in): the Super set handed at the first use only while the skin may turn Super, the Super row a choice,
+--       the choice remembered in gsa1_skins_picsets and kept at the next uses, the pictures made again when "Custom skins can turn Super Sonic" changes. Without that file (a module
+--       before skin_file 2 for this file) the Super row is greyed with the words "needs the 1.0.0-beta2 module".
 -- Every folder, file name and byte here is made by the test (no mod's file, name or picture); the module is a mock (tests/lua_mock.lua): what the real module
 -- answers is tests/feat_skinmodel_binding_test.cpp's (the module's real functions in the same LuaJIT).
 local tests, root = arg[1] or "tests", arg[2] or "addon/lua"
@@ -300,8 +304,10 @@ check(find_line("Test Mod A: Textures/Test_Other.pvmx, 16 entries; global indexe
     "the check's line per source: %s", tostring(lines[1]))
 check(find_line("Sonic's pictures: 2 candidates (Textures/Test_Other.pvmx, Textures/Test_Sonic.pvmx)") ~= nil
     and find_line("Super Sonic's pictures from Textures/SUPERSONIC/INDEX.TXT") == nil and find_line("Super Sonic's pictures from Textures/SUPERSONIC/index.txt") ~= nil
-    and find_line("not drawn in beta 1b") ~= nil, "the check's line per set (Super Sonic's: listed, not drawn in beta 1b)")
--- the preload: whole files, Super sources not handed in beta 1b, both Sonic candidates (libsa1 picks by colour)
+    and find_line("(not drawn: Super Sonic on custom skins needs the 1.0.0-beta2 module)") ~= nil and find_line("beta 1b") == nil,
+    "the check's line per set (Super Sonic's: listed, not drawn without the 1.0.0-beta2 module)")
+-- the preload: whole files, Super sources not handed while the skin may not turn Super (here: no feat/cl_skinsfile.lua, as a module before skin_file 2), both Sonic candidates
+-- (libsa1 picks by colour)
 opens = {}
 lines = {}
 f = P.DescFields(e, "preload")
@@ -311,7 +317,7 @@ check(rows_by["Textures/Test_Sonic.pvmx"] and #rows_by["Textures/Test_Sonic.pvmx
     and rows_by["Textures/Test_Other.pvmx"] and rows_by["Textures/Test_Other.pvmx"].set == "auto",
     "the preload: whole files; both candidates of Sonic's set (\"auto\": libsa1 picks the nearest the game's own colours, RS2.3)")
 check(rows_by["Textures/SUPERSONIC/0.png"] == nil and rows_by["system/CON_REGULAR.PVM"] and rows_by["system/CON_REGULAR.PVM"].set == "hud" and rows_by["inc/textures/Inc_Set.pvmx"] == nil,
-    "the preload: no Super source (beta 1b never draws a skin's Super roles), the lives icon's set, not a source that matched no set")
+    "the preload: no Super source (the skin may not turn Super), the lives icon's set, not a source that matched no set")
 check(find_line("Test Mod A: Textures/Test_Sonic.pvmx read 1572869 of 1572869 bytes") ~= nil, "self-check 2: \"read N of M bytes\" per source read whole: %s", tostring(lines[1]))
 -- the preload's report: Test_Other picked by colour, archive 66, generation 1
 local function picture(pos, set, number, status, fill, w)
@@ -355,8 +361,9 @@ local sb = {}
 for _, row in ipairs(sets) do sb[row.set] = row end
 check(sb.base and #sb.base.choices == 3 and sb.base.choices[1].value == "" and sb.base.value == "" and sb.base.shown == "Textures/Test_Other.pvmx"
     and sb.base.found == 2 and sb.base.needed == 3 and not sb.base.greyed, "Sets: Sonic's pictures, automatic + 2 sets, shown Test_Other, 2 of 3 found")
-check(sb.super and sb.super.greyed == "Super Sonic on custom skins: beta 1c" and sb.hud and #sb.hud.choices == 0, "Sets: Super Sonic's greyed \"beta 1c\"; the lives icon no choice")
-check(P.Line(e) == "pictures: Sonic's pictures 2 of 3 (1 of 2 sets), Super Sonic's pictures (beta 1c), the lives icon 1 of 1", "Line: \"%s\"", P.Line(e))
+check(sb.super and sb.super.greyed == P.SUPER_GREYED and P.SUPER_GREYED == "Super Sonic on custom skins needs the 1.0.0-beta2 module" and sb.hud and #sb.hud.choices == 0,
+    "Sets: Super Sonic's greyed \"needs the 1.0.0-beta2 module\" (a module before skin_file 2); the lives icon no choice")
+check(P.Line(e) == "pictures: Sonic's pictures 2 of 3 (1 of 2 sets), Super Sonic's pictures (greyed: it needs the 1.0.0-beta2 module), the lives icon 1 of 1", "Line: \"%s\"", P.Line(e))
 -- the owner's choice: remembered, re-made at once (generation 2)
 local made = {}
 G.SkinPictures = function(d)
@@ -580,15 +587,109 @@ if have_page then
     local combo, greyed = nil, nil
     for _, x in ipairs(made_rows) do
         if x.choices and x.gsa1ConVar == "gsa1_skins_picsets" then combo = x end
-        if x.gsa1Greyed and string.find(x.help or "", "beta 1c", 1, true) then greyed = x end
+        if x.gsa1Greyed and string.find(x.help or "", "needs the 1.0.0-beta2 module", 1, true) then greyed = x end
     end
     check(oks and combo ~= nil and #combo.choices >= 3 and combo.label == "Sonic's pictures" and greyed ~= nil,
-        "the skin's block: Sonic's pictures as a combo (automatic + its sets, gsa1_skins_picsets), Super Sonic's greyed \"beta 1c\" %s", tostring(serr or ""))
+        "the skin's block: Sonic's pictures as a combo (automatic + its sets, gsa1_skins_picsets), Super Sonic's greyed \"needs the 1.0.0-beta2 module\" %s", tostring(serr or ""))
     local nmade = #made
     combo:OnSelect(2, combo.choices[2][1], combo.choices[2][2])
     check(#made == nmade + 1 and M.convars.gsa1_skins_picsets:GetString() ~= "", "choosing in the combo: remembered and re-made at once (%s)", M.convars.gsa1_skins_picsets:GetString())
     P.Choose(e, "base", "")
     P.state[e.identity].loaded = nil
+end
+
+-- GL-1c (1.0.0-beta2, beta 1c's part; sadc build/research/plan100b2/1c section 7 and 4.4): A CUSTOM SKIN'S SUPER SONIC PICTURES with a module that draws them -----------------------
+-- (gsa1.FEATURES.skin_file 2; feat/cl_skinsfile.lua's F.Has1c, F.SuperWanted and F.SuperBody stood in: that file is not loaded here). A made Mod Loader folder with Sonic's pack,
+-- a SUPERSONIC pack folder (named: Super Sonic's set) and a second pack the check finds a candidate for Super Sonic's set
+do
+    local F3 = "gsa1/skins/sonic/Super Mod C"
+    put(F3 .. "/mod.ini", "[x]")
+    put(F3 .. "/Textures/SONIC.pvmx", "PVMX\1" .. rep("g", 800))
+    put(F3 .. "/Textures/SUPERSONIC/index.txt", "20,0.png\n21,1.png")
+    put(F3 .. "/Textures/SUPERSONIC/0.png", "\137PNG" .. rep("h", 300))
+    put(F3 .. "/Textures/SUPERSONIC/1.png", "\137PNG" .. rep("i", 300))
+    put(F3 .. "/Textures/Gold_Set.pvmx", "PVMX\1" .. rep("j", 600))
+    local e3 = { custom = true, id = "super_mod_c", folder = F3, kind = "modloader", base = "sonic", identity = "file:sonic/super_mod_c#0000c0de", folder_name = "Super Mod C" }
+    local sf_keep, file_keep = GSA1.SkinsFile, G.FEATURES.skin_file
+    local wanted, body = true, nil
+    GSA1.SkinsFile = { Has1c = function() return G.FEATURES.skin_file == 2 end, SuperWanted = function() return wanted and G.FEATURES.skin_file == 2 end,
+                       SuperBody = function() return body end }
+    G.FEATURES.skin_file = 2
+    P.DescFields(e3, "check")
+    lines = {}
+    local rep3 = { fault = "", pictures = {}, sources = {
+        { source = 1, name = "Textures/SONIC.pvmx", kind = "archive", set = "base", how = "named", entries = 16, score = { base = 16, super = 0, hud = 0 } },
+        { source = 2, name = "Textures/SUPERSONIC/0.png", kind = "group", set = "super", how = "named", entries = 2, score = { base = 0, super = 2, hud = 0 } },
+        { source = 3, name = "Textures/Gold_Set.pvmx", kind = "archive", set = "super", how = "candidate", entries = 16, score = { base = 0, super = 14, hud = 0 } } } }
+    P.Checked(e3, rep3)
+    check(find_line("Super Mod C: Textures/Gold_Set.pvmx, 16 entries; global indexes shared with SONIC 0, SUPERSONIC 14, CON_REGULAR 0: a candidate for Super Sonic's pictures "
+        .. "(drawn while the skin is Super)") ~= nil, "GL-1c: the check's line of a Super source with skin_file 2: drawn while the skin is Super (%s)", tostring(find_line("Gold_Set")))
+    local function handed(phase)
+        local f3 = P.DescFields(e3, phase or "preload")
+        local by3, n = {}, 0
+        for _, row in ipairs(f3.pics) do by3[row.name] = row.set n = n + 1 end
+        return by3, n, P.state[e3.identity].pics.handed
+    end
+    -- the first use while the skin may turn Super: its Super set handed, named "super"; the other Super candidate too ("auto": libsa1 picks by colour)
+    local by3, _, h3 = handed()
+    check(by3["Textures/SUPERSONIC/0.png"] == "super" and by3["Textures/SUPERSONIC/1.png"] == "super" and by3["Textures/Gold_Set.pvmx"] == "auto" and by3["Textures/SONIC.pvmx"] == "base"
+        and h3 and h3.super == true and h3.super_pics == 2, "GL-1c: the first use while the skin may turn Super hands its Super set (%s, %s, %s)", tostring(by3["Textures/SUPERSONIC/0.png"]),
+        tostring(by3["Textures/Gold_Set.pvmx"]), h3 and tostring(h3.super_pics) or "-")
+    -- not while it may not ("Custom skins can turn Super Sonic" off, the transformation off: F.SuperWanted false), nor when its check found no Super Sonic body, nor with skin_file 1
+    local nots = {}
+    for _, cfg in ipairs({ { false, nil, 2 }, { true, false, 2 }, { true, nil, 1 } }) do
+        wanted, body, G.FEATURES.skin_file = cfg[1], cfg[2], cfg[3]
+        local b, _, h = handed()
+        local any = b["Textures/SUPERSONIC/0.png"] ~= nil or b["Textures/SUPERSONIC/1.png"] ~= nil or b["Textures/Gold_Set.pvmx"] ~= nil
+        nots[#nots + 1] = tostring(any) .. "/" .. tostring(h and h.super)
+    end
+    wanted, body, G.FEATURES.skin_file = true, nil, 2
+    check(table.concat(nots, " ") == "false/false false/false false/false", "GL-1c: no Super source handed while the skin may not turn Super, has no Super Sonic body, or with skin_file 1 (%s)",
+        table.concat(nots, " "))
+    -- the Super row: a choice with the module (automatic + its two sets), not greyed
+    local rows3 = {}
+    for _, row in ipairs(P.Sets(e3)) do rows3[row.set] = row end
+    local sr = rows3.super
+    check(sr and not sr.greyed and #sr.choices == 3 and sr.choices[1].value == "" and sr.choices[2].value ~= "" and sr.choices[3].value ~= ""
+        and not string.find(P.Line(e3), "greyed", 1, true), "GL-1c: the Super row a choice with skin_file 2 (automatic + 2 sets, not greyed): %s", P.Line(e3))
+    -- chosen: remembered in gsa1_skins_picsets at once
+    local okc3, why3 = P.Choose(e3, "super", "Textures/Gold_Set.pvmx")
+    local saved = M.convars.gsa1_skins_picsets:GetString()
+    check(okc3 and string.find(saved, "super_mod_c/super=Textures/Gold_Set.pvmx", 1, true) ~= nil, "GL-1c: the Super set chosen, written to gsa1_skins_picsets at once (%s; %s)", saved, tostring(why3))
+    -- kept: the next use hands only the chosen Super set, named "super"; and in a new session (the state forgotten, the archived ConVar read again)
+    local k1 = handed()
+    P.state[e3.identity] = nil
+    local k2, _, hk = handed()
+    check(k1["Textures/Gold_Set.pvmx"] == "super" and k1["Textures/SUPERSONIC/0.png"] == nil and k2["Textures/Gold_Set.pvmx"] == "super" and k2["Textures/SUPERSONIC/0.png"] == nil
+        and hk and hk.super == true and hk.super_pics == 1, "GL-1c: the choice kept at the next use and in a new session (only the chosen Super set handed: %s, %s)",
+        tostring(k1["Textures/Gold_Set.pvmx"]), tostring(k2["Textures/Gold_Set.pvmx"]))
+    -- a loaded skin's pictures made again when "Custom skins can turn Super Sonic" changes which sets it needs (P.SuperChanged: the ConVar's and the transformation's callback)
+    GSA1.Skins.SKINS.super_mod_c = e3
+    GSA1.Skins.ORDER[#GSA1.Skins.ORDER + 1] = "super_mod_c"
+    P.state[e3.identity].loaded = { archive = 66, generation = 1 }
+    local m0 = #made
+    P.SuperChanged("a test: nothing changed")
+    local same = #made == m0
+    wanted = false
+    P.SuperChanged("a test: Custom skins can turn Super Sonic off")
+    local d_off = made[#made]
+    local off_super = false
+    for _, row in ipairs(d_off and d_off.pics or {}) do if row.set == "super" or row.name == "Textures/Gold_Set.pvmx" then off_super = true end end
+    wanted = true
+    P.SuperChanged("a test: on again")
+    local d_on = made[#made]
+    local on_super = false
+    for _, row in ipairs(d_on and d_on.pics or {}) do if row.set == "super" and row.name == "Textures/Gold_Set.pvmx" then on_super = true end end
+    check(same and #made == m0 + 2 and d_off and not off_super and d_on and on_super, "GL-1c: made again only when the Super set's need changes: off without it, on with the chosen set "
+        .. "(%d re-makes)", #made - m0)
+    -- (this block's skin and choice removed again: the next sections are the 1b ones)
+    P.state[e3.identity].loaded = nil
+    P.Choose(e3, "super", "")
+    GSA1.Skins.SKINS.super_mod_c = nil
+    table.remove(GSA1.Skins.ORDER)
+    P.state[e3.identity] = nil
+    GSA1.SkinsFile, G.FEATURES.skin_file = sf_keep, file_keep
+    for k in pairs(D) do if string.find(k, F3, 1, true) == 1 then D[k] = nil end end
 end
 
 -- GL1 8. the module's calls observed (gsa1.SkinCheck / SkinPreload / SkinRelease reach Checked / Loaded / Released, their answers unchanged) --------------

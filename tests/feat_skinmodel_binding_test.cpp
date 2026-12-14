@@ -1263,6 +1263,7 @@ int main(int argc, char **argv)
         paths.push_back(gsa1::join_path(tests, "feat_skinmodel_real.lua"));
         paths.push_back(gsa1::join_path(tests, "feat_skinsmooth_real.lua"));
         paths.push_back(gsa1::join_path(tests, "feat_skinload_real.lua"));
+        paths.push_back(gsa1::join_path(tests, "feat_skinsuper_real.lua"));   // 1.0.0-beta2 (lane b2-1c-gsa1): GM-S, GM-P (plan100b2/1c section 7)
     }
     for (std::string path : paths) {
         if (GetFullPathNameA(path.c_str(), sizeof full, full, nullptr)) path = full;

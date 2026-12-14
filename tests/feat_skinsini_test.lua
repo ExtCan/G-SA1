@@ -22,13 +22,14 @@ if not (I and I.Parse) then return done() end
 -- 1. the key table ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 do
     local want = { "skin_for", "char_name", "char_color", "auto_generate_name", "name_tex_location", "char_nameplate", "auto_generate_nameplate", "nameplate_tex_location",
-                   "use_life_icon", "life_icon_location", "upgrade_model_compatibility", "voice", "glow_color", "trail_color" }
+                   "use_life_icon", "life_icon_location", "upgrade_model_compatibility", "voice", "glow_color", "trail_color", "super_glow" }
     local got = {}
     for i, r in ipairs(I.KEYS) do got[i] = r.key end
-    check(table.concat(got, " ") == table.concat(want, " "), "I.KEYS: the fourteen keys in order (%s)", table.concat(got, " "))
+    check(table.concat(got, " ") == table.concat(want, " "), "I.KEYS: the fifteen keys in order, 1.0.0-beta2's super_glow last (the owner's answer 52) (%s)", table.concat(got, " "))
     local helps = 0
     for _, r in ipairs(I.KEYS) do if type(r.help) == "string" and #r.help > 10 and type(r.values) == "string" and type(r.doc_default) == "string" then helps = helps + 1 end end
-    check(helps == 14, "every key has its help line, values and default words (%d)", helps)
+    check(helps == 15, "every key has its help line, values and default words (%d)", helps)
+    check(I.KEY.super_glow and I.KEY.super_glow.kind == "hex" and I.KEY.super_glow.default == nil, "super_glow: a colour like glow_color, no default (the Super form's own glow)")
     check(I.KEY.upgrade_model_compatibility.default == "auto" and I.KEY.voice.default == true and I.KEY.glow_color.default == nil and I.KEY.use_life_icon.default == false,
         "the defaults: auto, voice true, no glow colour, no life icon")
     check(not string.find(I.KEY.upgrade_model_compatibility.help, "ball", 1, true), "[RS2.19] the upgrade circle is never called a ball")
@@ -381,6 +382,36 @@ do
         "I.Trim: spaces and tabs off both ends, the inside and other bytes kept")
     local p = I.Parse("char_name=  Two  Words  \t\r\nvoice=\t false \r\n")
     check(p and p.keys.char_name == "Two  Words" and p.keys.voice == false, "a value's blanks at both ends trimmed, the inside kept")
+end
+
+-- 1.0.0-beta2: super_glow (the owner's answer 52, rounds plan 14.1bu: "Add a `super_glow:` in the ini file"), read and bounded like glow_color; "super_glow:" as the owner wrote it
+-- is read too, with a note on its line; a bad value is noted and ignored; every other "key:" line stays plain words
+do
+    local function notes_of(p)
+        local t = {}
+        for _, n in ipairs(p and p.notes or {}) do t[#t + 1] = n.line .. " " .. n.text end
+        return table.concat(t, " | ")
+    end
+    local p1 = I.Parse("skin_for=Sonic\r\nsuper_glow=#FFD700\r\n")
+    check(p1 and p1.keys.super_glow == "ffd700" and p1.given.super_glow and #p1.notes == 0, "super_glow=#FFD700: read as ffd700 with no note (%s)", notes_of(p1))
+    local p2 = I.Parse("super_glow: ffd700 ## the owner's way\r\n")
+    check(p2 and p2.keys.super_glow == "ffd700" and #p2.notes == 1 and p2.notes[1].line == 1 and string.find(p2.notes[1].text, "written with ':'", 1, true) ~= nil and p2.prose == 0,
+        "super_glow: ffd700 (with ':'): read, one note on line 1 (%s)", notes_of(p2))
+    local p3 = I.Parse("SUPER_GLOW:0x00ffcc\r\n")
+    check(p3 and p3.keys.super_glow == "00ffcc" and #p3.notes == 1, "SUPER_GLOW:0x00ffcc: any case, 0x, read with its note (%s)", notes_of(p3))
+    local p4 = I.Parse("super_glow=gold\r\nsuper_glow:12345\r\n")
+    check(p4 and p4.keys.super_glow == nil and not p4.given.super_glow and #p4.notes == 3, "a bad super_glow (gold, 12345) is noted and ignored: the Super form's own glow (%s)", notes_of(p4))
+    local p5 = I.Parse("glow_color: ff0000\r\nchar_name: Colon Name\r\n")
+    check(p5 and p5.keys.glow_color == nil and p5.keys.char_name == nil and p5.prose == 2 and #p5.notes == 0, "glow_color: and char_name: stay plain words (only super_glow takes ':')")
+    local p6 = I.Parse("super_glow=ffd700\r\nsuper_glow=000000\r\n")
+    check(p6 and p6.keys.super_glow == "000000" and #p6.notes == 1, "super_glow twice: the later (000000: the Super form's own glow), with a note")
+    for _, v in ipairs({ "super_glow:", "super_glow :", "super_glow::ffd700", "super_glow=:ffd700", ":super_glow", "super_glow" .. string.rep(":", 3000) }) do
+        local ok, pp = pcall(I.Parse, v .. "\n")
+        if not (ok and pp and pp.keys.super_glow == nil) then check(false, "a broken super_glow line is never read nor an error (%s)", v) end
+    end
+    local f = I.Merge(p2, { super_glow = "ff00ff" }, { skin_for = "sonic", folder_name = "x" })
+    local g = I.Merge(nil, { super_glow = "ff00ff" }, { skin_for = "sonic", folder_name = "x" })
+    check(f.super_glow == "ffd700" and g.super_glow == "ff00ff" and I.Merge(nil, nil, { skin_for = "sonic" }).super_glow == nil, "I.Merge: a skin.ini's super_glow wins; absent: none")
 end
 
 return done()

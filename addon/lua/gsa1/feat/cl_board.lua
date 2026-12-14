@@ -328,6 +328,10 @@ function B.KeyRefused(code, skip)
     add("gsa1_lift_key", "the lift key")
     add("gsa1_follower_call_key", "the key that calls your followers")
     add("gsa1_photo_key", "the photo mode key")
+    -- 1.0.0-beta2 (sadc docs/research/gsa1_100_photo.md 4.2, 4.11.1): photo mode's cast keys (feat/sh_cast.lua) and the photo menu's own key (feat/sh_photomenu.lua)
+    add("gsa1_photo_play_key", "the cast's play key")
+    add("gsa1_photo_playall_key", "the cast's play-all key")
+    add("gsa1_photo_menu_key", "the photo menu's key")
     if others[code] then return others[code] end
     if W and W.KeyRefusal then
         local lookup = input and input.LookupBinding

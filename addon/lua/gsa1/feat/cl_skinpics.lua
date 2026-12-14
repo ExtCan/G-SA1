@@ -397,8 +397,24 @@ local function check_of(e, s)
     return C and C.by_path[s.path] or nil
 end
 
--- the source's set for the desc at this phase, or nil (not handed). Beta 1b never draws a skin's Super roles (beta 1c), so a Super source is read
--- at the check (it is listed and told) and never decoded
+-- 1.0.0-beta2 (beta 1c's part; sadc build/research/plan100b2/1c 4.4): whether the skin's Super Sonic pictures are handed at its first use: when it may turn Super
+-- (feat/cl_skinsfile.lua F.SuperWanted: the module's skin_file 2, "Custom skins can turn Super Sonic", the transformation) and its report does not say it has no Super
+-- Sonic body (before its check, so a skin worn at once is painted right); a module before skin_file 2 never draws them
+local function super_wanted(e)
+    local F = GSA1.SkinsFile
+    if not (F and F.SuperWanted and F.SuperBody) then return false end
+    return F.SuperWanted(e) and F.SuperBody(e) ~= false
+end
+P.SuperWanted = super_wanted
+-- whether the module can draw a skin's Super Sonic at all (the Super row's greying)
+local function super_module()
+    local F = GSA1.SkinsFile
+    return F ~= nil and F.Has1c ~= nil and F.Has1c()
+end
+P.SUPER_GREYED = "Super Sonic on custom skins needs the 1.0.0-beta2 module"
+
+-- the source's set for the desc at this phase, or nil (not handed). A Super source is read at the check (it is listed and told); at the first use it is
+-- decoded only while the skin may turn Super (super_wanted)
 local function hand_set(e, s, phase, choices, picks)
     local chosen_set = nil
     for set, v in pairs(choices) do
@@ -410,7 +426,7 @@ local function hand_set(e, s, phase, choices, picks)
     end
     local c = check_of(e, s)
     local told = (s.named and s.set) or chosen_set or (c and c.set ~= "none" and c.set) or nil
-    if told == "super" then return nil end
+    if told == "super" and not super_wanted(e) then return nil end
     if told then
         -- one source serves a set once it is chosen or picked: the other candidates of that set are not handed
         local want = choices[told] or picks[told]
@@ -418,7 +434,7 @@ local function hand_set(e, s, phase, choices, picks)
         if s.named or chosen_set or picks[told] == s.path then return told end
         return "auto"
     end
-    -- (a source that matched no model set is read whole only for the lives icon it may carry: its global index; beta 1b reads no Super source)
+    -- (a source that matched no model set is read whole only for the lives icon it may carry: its global index; a Super source only as above)
     if c and c.how == "none" and not (e.use_life_icon and c.score and (c.score.hud or 0) > 0) then return nil end
     return "auto"
 end
@@ -489,7 +505,12 @@ function P.DescFields(e, phase)
             s0.logged[key] = true
             for _, r in ipairs(reads) do log("%s: %s", name_of(e), r) end
         end
-        S.handed = { phase = phase, pics = #out.pics, bytes = total }
+        local sup_n = 0
+        for _, x in ipairs(out.pics) do if x.set == "super" then sup_n = sup_n + 1 end end
+        -- (super: whether this hand-over was made for a skin that may turn Super, true or false; nil at the check, which hands every source's first bytes)
+        local sw = nil
+        if phase ~= "check" then sw = super_wanted(e) and true or false end
+        S.handed = { phase = phase, pics = #out.pics, bytes = total, super = sw, super_pics = sup_n }
     end)
     if not ok then
         log("%s: the pictures could not be handed over (G-SA1 error %s): every picture of it is drawn as %s", name_of(e), tostring(err),
@@ -544,7 +565,7 @@ function P.Checked(e, report)
                 verdict = (sc.hud or 0) > 0 and "matched no model set; it carries the lives icon's global index" or "matched no set"
             else
                 verdict = (r.how == "candidate" and "a candidate for " or "serves ") .. (P.SET_LABEL[r.set] or r.set)
-                    .. (r.set == "super" and " (not drawn in beta 1b: Super Sonic on custom skins comes with beta 1c)" or "")
+                    .. (r.set == "super" and (super_module() and " (drawn while the skin is Super)" or " (not drawn: Super Sonic on custom skins needs the 1.0.0-beta2 module)") or "")
             end
             log("%s: %s, %s entries; global indexes shared with SONIC %d, SUPERSONIC %d, CON_REGULAR %d%s: %s", nm, r.path,
                 tostring(r.entries or "?"), sc.base or 0, sc.super or 0, sc.hud or 0, r.by_names and " (by entry names)" or "", verdict)
@@ -853,6 +874,19 @@ if cvars and cvars.AddChangeCallback then
     cvars.AddChangeCallback("gsa1_skins_missing", function() remake_all("a missing picture is now drawn as " .. (P.MISSING_TEXT[P.Missing()] or "?")) end,
         "gsa1_skinpics")
     cvars.AddChangeCallback("gsa1_skins_pic_max", function() remake_all("the largest picture is now " .. P.PicMax() .. " a side") end, "gsa1_skinpics")
+    -- 1.0.0-beta2 (beta 1c's part): a loaded skin whose Super Sonic pictures were handed, or not, and now the other way ("Custom skins can turn Super Sonic", the Super
+    -- transformation): its pictures made again, so its Super form is painted with its own Super set
+    local function super_changed(why)
+        for _, e in ipairs(customs()) do
+            local s0 = P.state[key_of(e)]
+            local h = s0 and s0.pics and s0.pics.handed
+            if s0 and s0.loaded and h and h.super ~= nil and h.super ~= super_wanted(e) then P.Remake(e, why) end
+        end
+        bump()
+    end
+    P.SuperChanged = super_changed
+    cvars.AddChangeCallback("gsa1_skins_super", function() super_changed("Custom skins can turn Super Sonic changed") end, "gsa1_skinpics")
+    cvars.AddChangeCallback("gsa1_super_transform", function() super_changed("the Super transformation changed") end, "gsa1_skinpics")
 end
 
 -- THE MODULE'S CALLS, OBSERVED (each answer passed on unchanged): every gsa1.SkinCheck / SkinPreload / SkinRelease of a custom skin reaches Checked /
@@ -968,7 +1002,7 @@ function P.Sets(e)
             elseif set ~= "hud" and #cands == 1 then
                 row.choices[1] = { value = "", text = cands[1] }
             end
-            if set == "super" then row.greyed = "Super Sonic on custom skins: beta 1c" end
+            if set == "super" and not super_module() then row.greyed = P.SUPER_GREYED end      -- (1.0.0-beta2: no longer greyed with the module's skin_file 2)
             rows[#rows + 1] = row
         end
     end
@@ -978,7 +1012,8 @@ end
 function P.Choose(e, set, value)
     if type(e) ~= "table" or not e.custom then return false, "not a custom skin" end
     if set ~= "base" and set ~= "super" and set ~= "hud" then return false, "no such picture set" end
-    if set ~= "base" then return false, set == "super" and "Super Sonic on custom skins: beta 1c" or "the lives icon is found by the skin's files" end
+    if set == "hud" then return false, "the lives icon is found by the skin's files" end
+    if set == "super" and not super_module() then return false, P.SUPER_GREYED end
     value = value or ""
     if value ~= "" then
         local okv = false
@@ -1031,7 +1066,8 @@ function P.Line(e)
         local n = #row.choices > 1 and (#row.choices - 1) or #row.choices
         local s = row.label
         if t then s = s .. format(" %d of %d", t.found, t.n) end
-        if n > 1 then s = s .. format(" (1 of %d sets%s)", n, row.greyed and ", beta 1c" or "") elseif row.greyed then s = s .. " (beta 1c)" end
+        if n > 1 then s = s .. format(" (1 of %d sets%s)", n, row.greyed and ", greyed: it needs the 1.0.0-beta2 module" or "")
+        elseif row.greyed then s = s .. " (greyed: it needs the 1.0.0-beta2 module)" end
         w[#w + 1] = s
     end
     if #w == 0 then return "pictures: none found" end

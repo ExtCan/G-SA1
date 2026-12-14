@@ -381,8 +381,13 @@ int main(int argc, char **argv)
         fns = fns && g.tab->field(f).type == Type::Function;
     }
     Val ferr = g.type == Type::Table ? g.tab->field("FEATURE_ERRORS") : Val();
-    CHECK(fns && feats.type == Type::Table && feats.tab->field("objects").num == 3 && ferr.type == Type::Table &&
-              ferr.tab->n.empty() && L.st.empty(),
+#if defined(SA1_API_SET_CATALOGUE)
+    const double kObjectsVersion = 4;      // 1.0.0-beta2: the SET catalogue
+#else
+    const double kObjectsVersion = 3;
+#endif
+    CHECK(fns && feats.type == Type::Table && feats.tab->field("objects").num == kObjectsVersion &&
+              ferr.type == Type::Table && ferr.tab->n.empty() && L.st.empty(),
           "gsa1.FEATURES.objects = %g; ObjectInfo, SetAdd, SetUpdate, SetRemove, SetClear, SetState, SetConfig, SetEvents, "
           "SetGeneration, SetStats, ObjectBounds, SetLive registered, no clash",
           feats.type == Type::Table ? feats.tab->field("objects").num : -1.0);
@@ -407,7 +412,7 @@ int main(int argc, char **argv)
           on("BOX_WINDOW_MAX"));
     int bad = 0;
     bad += is_nil_msg(L.call("SetAdd", {}));
-    bad += is_nil_msg(L.call("SetAdd", {Val::number(9), Val::vector(0, 0, 0), Val::angle(0, 0, 0), Val::number(0),
+    bad += is_nil_msg(L.call("SetAdd", {Val::number(65), Val::vector(0, 0, 0), Val::angle(0, 0, 0), Val::number(0),
                                         Val::number(0), Val::number(0), Val::number(1)}));
     bad += is_nil_msg(L.call("SetAdd", {Val::number(1), Val::number(0), Val::angle(0, 0, 0), Val::number(0), Val::number(0),
                                         Val::number(0), Val::number(1)}));
@@ -426,9 +431,57 @@ int main(int argc, char **argv)
     CHECK(bad == 8 && is_nil_msg(nr) && str_of(nr, 2) == "not_ready" && ev0.size() == 1 &&
               evt.tab->field("count").num == 0 && gen0.size() == 3 && gen0[0].type == Type::Number && ob0.size() == 1 &&
               ob0[0].type == Type::Nil && L.st.empty(),
-          "bad arguments (missing, type 9, no Vector, a negative user, state 9, bits 300, no table, a string id): %d of 8 "
+          "bad arguments (missing, type 65, no Vector, a negative user, state 9, bits 300, no table, a string id): %d of 8 "
           "answered with nil + message; SetAdd without the disc: nil, \"%s\"; SetEvents: count 0; ObjectBounds: nil", bad,
           str_of(nr, 2).c_str());
+
+    // 1.0.0-beta2 (feature "objects" 4, set 11.3): the catalogue's numbers, opts and other_window refused when bad (before any
+    // disc: the arguments are checked first), good opts reach "not_ready"
+#if defined(SA1_API_SET_CATALOGUE)
+    {
+        CHECK(on("C_CUBE") == 5 && on("WALL") == 8 && on("SPRING") == 9 && on("O_JPANEL") == 13 && on("O_SAVE_POINT") == 14 &&
+                  on("O_SWITCH") == 15 && on("O_TOGE") == 18 && on("ROCKET_H") == 21 && on("ROCKET_VS") == 24 &&
+                  on("TYPE_COUNT") == SA1_OBJTYPE_COUNT && on("CATALOGUE") == SA1_API_SET_CATALOGUE &&
+                  on("REC_RAW_X") == SA1_SET_REC_RAW_X && on("REC_RAW_Z") == SA1_SET_REC_RAW_Z &&
+                  on("SCL_POINT") == SA1_SCL_POINT && on("OTHER_WINDOW_MAX") == SA1_SET_OTHER_WINDOW_MAX &&
+                  on("OTHER_WINDOW_DEFAULT") == 64 && on("STATE_USED") == SA1_SET_STATE_USED && on("MAX_TYPE") == 64 &&
+                  on("HOST_BOARD_ON") == 1001 && on("HOST_BOARD_OFF") == 1002,
+              "gsa1.OBJECTS has the SET catalogue 1.0: types C_CUBE 5 .. ROCKET_VS 24 (TYPE_COUNT %g), REC_RAW_X / Z, SCL_POINT, "
+              "OTHER_WINDOW_MAX %g (default 64), STATE_USED, MAX_TYPE 64, the host types 1001 / 1002", on("TYPE_COUNT"),
+              on("OTHER_WINDOW_MAX"));
+        auto add_opts = [&](Val opts) {
+            return L.call("SetAdd", {Val::number(16), Val::vector(0, 0, 0), Val::angle(0, 0, 0), Val::number(10),
+                                     Val::number(0), Val::number(0), Val::number(3), Val::number(1), opts});
+        };
+        auto opt = [&](const char *k, double v) {
+            Val t = Val::table();
+            t.tab->set(Val::string(k), Val::number(v));
+            return t;
+        };
+        int refused = 0;
+        std::string why;
+        for (std::vector<Val> r : {add_opts(opt("wx", 70000)), add_opts(opt("wy", -1)), add_opts(opt("wz", 1.5)),
+                                   add_opts(opt("kinds", 512)), add_opts(Val::number(3))}) {
+            refused += is_nil_msg(r) && str_of(r, 2) == "bad_argument" ? 1 : 0;
+            if (why.empty()) why = str_of(r, 1);
+        }
+        std::vector<Val> good = add_opts(opt("wx", 31));
+        Val oc = Val::table();
+        oc.tab->set(Val::string("other_window"), Val::number(SA1_SET_OTHER_WINDOW_MAX + 1));
+        std::vector<Val> ob1 = L.call("SetConfig", {oc});
+        Val oc0 = Val::table();
+        oc0.tab->set(Val::string("other_window"), Val::number(0));
+        std::vector<Val> ob2 = L.call("SetConfig", {oc0});
+        std::vector<Val> up = L.call("SetUpdate", {Val::number(1), Val::vector(0, 0, 0), Val::angle(0, 0, 0), Val::number(0),
+                                                   Val::number(0), Val::number(0), opt("kinds", 600)});
+        CHECK(refused == 5 && is_nil_msg(good) && str_of(good, 2) == "not_ready" && is_nil_msg(ob1) &&
+                  str_of(ob1, 2) == "bad_argument" && is_nil_msg(ob2) && str_of(ob2, 2) == "bad_argument" && is_nil_msg(up) &&
+                  L.st.empty(),
+              "opts refused with \"bad_argument\" (%d of 5: wx 70000, wy -1, wz 1.5, kinds 512, a number: \"%s\"); good opts "
+              "{wx = 31} reach \"%s\" (no disc); SetConfig other_window %u and 0 refused; SetUpdate with kinds 600: nil", refused,
+              why.c_str(), str_of(good, 2).c_str(), (unsigned)(SA1_SET_OTHER_WINDOW_MAX + 1));
+    }
+#endif
 
     if (gdi.empty()) {
         std::printf("  info  no --gdi / SA1_TEST_GDI: the world checks need the disc\n");
@@ -475,9 +528,55 @@ int main(int argc, char **argv)
         avail += e.tab->field("available").b ? 1 : 0;
         names = names && e.tab->field("type").num == t && e.tab->field("range").num == 1600;
     }
-    CHECK(info.tab->field("count").num == 4 && avail == 4 && names,
+#if defined(SA1_API_SET_CATALOGUE)
+    const double kTypes = SA1_OBJTYPE_COUNT;       // 1.0.0-beta2: the whole catalogue (5 .. available as libsa1 says)
+#else
+    const double kTypes = 4;
+#endif
+    CHECK(info.tab->field("count").num == kTypes && avail == 4 && names,
           "ObjectInfo: %g types, %d available (RING, O_GRING, ITEMBOX, ITEMBOX_AIR), range 1600 HU",
           info.tab->field("count").num, avail);
+
+#if defined(SA1_API_SET_CATALOGUE)
+    // 1.0.0-beta2: the catalogue's fields through ObjectInfo (libsa1's own answers), and a type 5 .. 24 placed exactly as
+    // libsa1 says it can be: available -> an id, else "unsupported" (b2-o-gsa1's real test, tests/feat_objects_real.lua,
+    // needs them available)
+    {
+        Val e16 = info.tab->at(16), e21 = info.tab->at(21), e9 = info.tab->at(9);
+        bool fields = e16.type == Type::Table && e21.type == Type::Table && e9.type == Type::Table &&
+                      ((uint32_t)e16.tab->field("raw_axes").num & SA1_SET_REC_RAW_X) != 0 &&
+                      e21.tab->field("scl_kind").num == SA1_SCL_POINT && e9.tab->field("scl_kind").num == SA1_SCL_GAME &&
+                      e9.tab->field("raw_axes").num == 0;
+        int placed = 0, unsupported = 0, other = 0, availn = 0;
+        std::string other_msg;
+        for (int t = 5; t <= 24; t++) {
+            Val e = info.tab->at(t);
+            bool av = e.type == Type::Table && e.tab->field("available").b;
+            availn += av ? 1 : 0;
+            std::vector<Val> r = L.call("SetAdd", {Val::number(t), Val::vector(-5000.0f + 40.0f * t, 3000, 8), Val::angle(0, 0, 0),
+                                                   Val::number(0), Val::number(0), Val::number(0), Val::number(900 + t)});
+            if (r.size() == 1 && r[0].type == Type::Number) {
+                placed += av ? 1 : 0;
+                other += av ? 0 : 1;
+                L.call("SetRemove", {r[0]});
+            } else if (str_of(r, 2) == "unsupported" && !av) {
+                unsupported++;
+            } else {
+                // (a type's own bounds: a 0 the library refuses, e.g. the spikes' counts, a rocket at the map's edge)
+                if (str_of(r, 2) == "bad_argument" && av) {
+                    placed++;
+                } else {
+                    other++;
+                    if (other_msg.empty()) other_msg = std::to_string(t) + ": " + str_of(r, 1);
+                }
+            }
+        }
+        CHECK(fields && placed + unsupported == 20 && other == 0 && placed == availn,
+              "ObjectInfo's catalogue fields (O LINE RING raw x, the rockets SA1_SCL_POINT, a spring neither); types 5 .. 24: "
+              "%d available and placed (or refused by their own bounds), %d \"unsupported\" as libsa1 says %s", placed,
+              unsupported, other_msg.c_str());
+    }
+#endif
 
     // ---- a RING ahead of Sonic ------------------------------------------------------------------------------------------
     {

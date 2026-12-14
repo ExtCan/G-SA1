@@ -274,7 +274,13 @@ function P.BuildPage(panel)
     panel:Help("Every skin in garrysmod/data/gsa1/skins/<character>/<skin>/: a folder with a skin.ini, or a Sonic Adventure DX Mod Loader mod as you downloaded it. This page looks in "
         .. "the folder by itself every 2 seconds while it is open: add, change or remove a skin and it shows here, no restart. Each skin has its own switches below; the first rows are for "
         .. "every custom skin at once. G-SA1 never changes any file in a skin folder and never runs a program that comes with a mod.")
-    P.Greyed(panel, "Super Sonic and upgrades on custom skins: beta 1c. In this version a custom skin draws its plain parts and never turns Super.")
+    -- (1.0.0-beta2, beta 1c's part: the help line of the rows "Custom skins can turn Super Sonic", "Upgrade models on custom skins", "A custom skin's Light Speed glow" and "Custom skins' quills sway like Sonic's")
+    if F() and F().Has1c and F().Has1c() then
+        panel:ControlHelp("A custom skin with its own Super Sonic files turns Super Sonic; its upgrade pieces show as its skin.ini says; its own aura model glows in a Light Speed charge; its "
+            .. "quills sway like Sonic's only if you tick it. The four rows under \"All custom skins\" choose for every skin at once; each skin's block has its own Quills row.")
+    else
+        P.Greyed(panel, "Super Sonic, the upgrade pieces, the aura model and the quills on custom skins need the 1.0.0-beta2 module: this G-SA1 module draws a custom skin's plain parts only.")
+    end
     panel:Help("All custom skins")
     for _, r in ipairs(P.GlobalRows) do run(r.builder, panel) end
     -- the look while shown, and the blocks' status lines

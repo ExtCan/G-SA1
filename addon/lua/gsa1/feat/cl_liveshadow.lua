@@ -203,6 +203,8 @@ S.WHY = {
     noground = "no ground under the character that the shadow can lie on, within the light's distance (or ground falling "
         .. "away from the sun too steeply: its cells count as ledges)",
     shade = "the ground under the character is in the shade (\"Sun shadow only where the sun reaches\" is on)",
+    -- 1.0.0-beta2 (sadc docs/research/gsa1_100_photo.md 4.5's fallback; b2-p2-module's NOTES.md 1: the silhouette's box and receivers sit at the game's place, the drawn body elsewhere)
+    moved = "your character is drawn elsewhere by photo mode's Free Move: no sun shadow while it is moved",
 }
 local WHY = S.WHY
 local HOOK = "gsa1_sunshadow"
@@ -1283,6 +1285,7 @@ local function main_view(isDrawingDepth, isDrawSkybox, isDraw3DSkybox)
     -- (the followers first: what follows is about your character)
     if L and not L.disabled then fo_main_view(L, fn) end
     if not (C and C.batches and C.drawPos and L) or L.disabled then return end
+    if C.castMoved then return end          -- (1.0.0-beta2: moved by photo mode's Free Move, feat/cl_cast.lua: skipped while moved)
     if C.viewFrame ~= fn or S.drawnFrame == fn then return end
     if GSA1.FirstPerson and GSA1.FirstPerson() and not cv.fp:GetBool() then return end
     S.drawnFrame = fn
@@ -1301,6 +1304,7 @@ local function why_not(C, L, fn)
     if not L then return WHY.reading end
     if L.disabled then return WHY.disabled end
     if not (C and C.batches and C.drawPos) then return WHY.nochar end
+    if C.castMoved then return WHY.moved end
     if GSA1.FirstPerson and GSA1.FirstPerson() and not cv.fp:GetBool() then return WHY.firstperson end
     if S.hookFrame ~= fn then return WHY.nohook end
     if S.mainFrame ~= fn then return S.skipWhy or WHY.nohook end

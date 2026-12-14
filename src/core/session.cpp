@@ -945,6 +945,58 @@ bool Session::set_voiceless(int32_t id, bool on)
     return true;
 }
 
+// 1.0.0-beta2 (feature "cast" 1; sadc docs/research/gsa1_100_photo.md 4.12): the silent switch (Character::silent, admit_sound)
+bool Session::set_silent(int32_t id, bool on)
+{
+    Character *c = get(id);
+    if (!c) {
+        return false;
+    }
+    c->silent = on;
+    return true;
+}
+
+// 1.0.0-beta2 (feature "cast" 1; photo 4.5, 8.2): Free Move's drawing transform (Character::xform_*, applied by prepare_view)
+bool Session::set_draw_transform(int32_t id, const float offset[3], float yaw, float scale)
+{
+    Character *c = get(id);
+    if (!c || !offset || !std::isfinite(yaw) || !std::isfinite(scale) || !(scale >= kDrawScaleMin && scale <= kDrawScaleMax)) {
+        return false;
+    }
+    for (int k = 0; k < 3; k++) {
+        if (!std::isfinite(offset[k]) || std::fabs(offset[k]) > kDrawOffsetMax) {
+            return false;
+        }
+    }
+    if (offset[0] == 0.0f && offset[1] == 0.0f && offset[2] == 0.0f && yaw == 0.0f && scale == 1.0f) {
+        return clear_draw_transform(id);
+    }
+    c->xform_on = true;
+    std::memcpy(c->xform_offset, offset, sizeof c->xform_offset);
+    c->xform_yaw = yaw;
+    c->xform_scale = scale;
+    c->xform_gen++;
+    c->view_ready = false;          // the next EmitBatch / DrawBatchNative prepares the view again with it
+    return true;
+}
+
+bool Session::clear_draw_transform(int32_t id)
+{
+    Character *c = get(id);
+    if (!c) {
+        return false;
+    }
+    if (c->xform_on) {
+        c->view_ready = false;
+    }
+    c->xform_on = false;
+    c->xform_offset[0] = c->xform_offset[1] = c->xform_offset[2] = 0.0f;
+    c->xform_yaw = 0.0f;
+    c->xform_scale = 1.0f;
+    c->xform_gen++;
+    return true;
+}
+
 bool Session::admit_sound(const sa1_event &e)
 {
     // 0.9.9f: a voiceless skin: a stop always passes (voice_class)
@@ -953,6 +1005,20 @@ bool Session::admit_sound(const sa1_event &e)
         if (vc && vc->voiceless && voice_class(e)) {
             vc->voices_muted++;
             return false;
+        }
+    }
+    // 1.0.0-beta2 (feature "cast" 1; photo 4.12): a silent character's one-shot sounds and voices stay out of the mixer; a sound that
+    // lasts (a KEEP cue or a looping tone: Audio::sound_lasts) passes, paused with the output, so it goes on at the end; a stop and a
+    // jingle always pass
+    if (e.character != 0 && (e.type == SA1_EVENT_SOUND || e.type == SA1_EVENT_VOICE)) {
+        Character *sc = get((int32_t)e.character);
+        if (sc && sc->silent) {
+            if (e.type == SA1_EVENT_SOUND && audio_.sound_lasts(e)) {
+                sc->silent_kept++;
+            } else {
+                sc->silent_dropped++;
+                return false;
+            }
         }
     }
     // 0.9.8 (096 4.17): never a follower's jingle or music cue; a stop always passes; its sounds and voices with its sounds on
@@ -1843,6 +1909,42 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
             out[k] = (float)((double)p[k] - O[k]);
         }
     };
+    // 1.0.0-beta2 (feature "cast" 1, Free Move: sadc docs/research/gsa1_100_photo.md 4.5): the character's drawing transform, about the
+    // render's drawn root (r_pos): p' = root + scale x turn(yaw) x (p - root) + offset, in double before the float conversion (and the
+    // view's origin); normals turn with it. Only while it is set (Character::xform_on): unset, every write below is the one it was
+    // before this transform existed (rel and the game's own normals), byte for byte (S-GOLD on the module side: tests/feat_cast_test.cpp)
+    const bool xf = c.xform_on;
+    double xroot[3] = {0.0, 0.0, 0.0}, xoff[3] = {0.0, 0.0, 0.0}, xcos = 1.0, xsin = 0.0, xk = 1.0;
+    if (xf) {
+        for (int k = 0; k < 3; k++) {
+            xroot[k] = std::isfinite(c.r_pos[k]) ? (double)c.r_pos[k] : 0.0;
+            xoff[k] = (double)c.xform_offset[k];
+        }
+        xcos = std::cos((double)c.xform_yaw);
+        xsin = std::sin((double)c.xform_yaw);
+        xk = (double)c.xform_scale;
+    }
+    auto xpos = [&](const float *p, float *out) {
+        double q0 = (double)p[0] - xroot[0], q1 = (double)p[1] - xroot[1], q2 = (double)p[2] - xroot[2];
+        out[0] = (float)(xroot[0] + xk * (xcos * q0 - xsin * q1) + xoff[0] - O[0]);
+        out[1] = (float)(xroot[1] + xk * (xsin * q0 + xcos * q1) + xoff[1] - O[1]);
+        out[2] = (float)(xroot[2] + xk * q2 + xoff[2] - O[2]);
+    };
+    auto xnrm = [&](const float *n, float *out) {
+        out[0] = (float)(xcos * (double)n[0] - xsin * (double)n[1]);
+        out[1] = (float)(xsin * (double)n[0] + xcos * (double)n[1]);
+        out[2] = n[2];
+    };
+    // the point as written: transformed while the transform is set, else rel's
+    auto place = [&](const float *p, float *out) {
+        if (xf) {
+            xpos(p, out);
+        } else {
+            rel(p, out);
+        }
+    };
+    uint32_t xf_vertices = 0;
+    double xf_lo[3] = {0.0, 0.0, 0.0}, xf_hi[3] = {0.0, 0.0, 0.0};
     const float *R = c.view_right, *U = c.view_up;
     float E[3];   // the eye in the same frame as the written positions
     rel(c.view_eye, E);
@@ -1916,6 +2018,14 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
                         int corner = opt.flip ? k : ccw_to_cw[k];
                         size_t i3 = (size_t)t * 9u + (size_t)corner * 3u;
                         float pr[3];
+                        if (xf) {
+                            float nr[3];
+                            xpos(&c.r_tpos[i3], pr);
+                            xnrm(&c.r_tnrm[i3], nr);
+                            put(pr, nr, c.r_tuv[(size_t)t * 6u + (size_t)corner * 2u],
+                                c.r_tuv[(size_t)t * 6u + (size_t)corner * 2u + 1u], &c.r_tcol[(size_t)t * 12u + (size_t)corner * 4u]);
+                            continue;
+                        }
                         rel(&c.r_tpos[i3], pr);
                         put(pr, &c.r_tnrm[i3], c.r_tuv[(size_t)t * 6u + (size_t)corner * 2u],
                             c.r_tuv[(size_t)t * 6u + (size_t)corner * 2u + 1u], &c.r_tcol[(size_t)t * 12u + (size_t)corner * 4u]);
@@ -1927,10 +2037,15 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
                     const sa1_sprite &sp = c.r_sprites[s];
                     float ca = std::cos(sp.angle), sa = std::sin(sp.angle);
                     float corner[4][3], cuv[4][2], n[3], anchor[3];
-                    rel(sp.position, anchor);
+                    place(sp.position, anchor);
                     static const int cx[4] = {0, 2, 2, 0}, cy[4] = {1, 1, 3, 3};
                     for (int k = 0; k < 4; k++) {
                         float x = sp.rect[cx[k]], y = sp.rect[cy[k]];
+                        if (xf) {
+                            // (a sprite keeps facing the eye: the transform moves its anchor and scales its size)
+                            x = (float)((double)x * xk);
+                            y = (float)((double)y * xk);
+                        }
                         float xr = x * ca - y * sa, yr = x * sa + y * ca;
                         for (int j = 0; j < 3; j++) {
                             corner[k][j] = anchor[j] + R[j] * xr - U[j] * yr;
@@ -1954,8 +2069,8 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
                 for (uint32_t s = d.first; s < end; s++) {
                     const sa1_line_vertex &a = c.r_lines[2u * s], &bv = c.r_lines[2u * s + 1u];
                     float dir[3], mid[3], to_eye[3], side[3], n[3], pa[3], pb[3];
-                    rel(a.position, pa);
-                    rel(bv.position, pb);
+                    place(a.position, pa);
+                    place(bv.position, pb);
                     for (int j = 0; j < 3; j++) {
                         dir[j] = pb[j] - pa[j];
                         mid[j] = 0.5f * (pa[j] + pb[j]);
@@ -1995,9 +2110,24 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
             if (v > 0) {
                 std::memcpy(pp, &rb.pos[(v - 1) * 3u], sizeof pp);
             } else {
-                rel(c.r_pos, pp);
+                place(c.r_pos, pp);
             }
             put(pp, zero, 0.0f, 0.0f, clear);
+        }
+        if (xf) {
+            // 1.0.0-beta2: the box of what the transform wrote (absolute host space: gsa1.CastDrawBounds, the render bounds of a moved one)
+            for (size_t i = 0; i < nv; i++) {
+                for (int k = 0; k < 3; k++) {
+                    double w = (double)rb.pos[i * 3u + (size_t)k] + O[k];
+                    if (xf_vertices == 0 && i == 0) {
+                        xf_lo[k] = xf_hi[k] = w;
+                    } else {
+                        xf_lo[k] = std::min(xf_lo[k], w);
+                        xf_hi[k] = std::max(xf_hi[k], w);
+                    }
+                }
+            }
+            xf_vertices += (uint32_t)nv;
         }
         if (cover && rb.pass == 1) {
             double px = 0.0;
@@ -2013,6 +2143,21 @@ void Session::prepare_view(Character &c, const float eye[3], const float right[3
     }
     c.view_cover = cover ? (float)(cover_all / screen) : 0.0f;
     c.view_cover_sprites = cover ? (float)(cover_sprites / screen) : 0.0f;
+    c.xform_vertices = xf ? xf_vertices : 0u;
+    c.xform_bounds = xf && xf_vertices > 0;
+    for (int k = 0; k < 3; k++) {
+        c.xform_lo[k] = c.xform_bounds ? (float)xf_lo[k] : 0.0f;
+        c.xform_hi[k] = c.xform_bounds ? (float)xf_hi[k] : 0.0f;
+    }
+    if (c.xform_bounds && !xform_logged_) {
+        // the module's self-check line, once a session: the first view prepared with a transform, numbers of this run
+        xform_logged_ = true;
+        log_line(SA1_LOG_INFO, format("cast: module self-check: the drawing transform moved %u vertices of character %d (kind %d) in "
+                                      "its first prepared view: offset %.1f %.1f %.1f, yaw %.1f, scale %.2f; box %.1f %.1f %.1f .. %.1f "
+                                      "%.1f %.1f", (unsigned)xf_vertices, (int)c.id, (int)c.kind, c.xform_offset[0], c.xform_offset[1],
+                                      c.xform_offset[2], c.xform_yaw * 57.29577951308232, c.xform_scale, c.xform_lo[0], c.xform_lo[1],
+                                      c.xform_lo[2], c.xform_hi[0], c.xform_hi[1], c.xform_hi[2]).c_str());
+    }
     c.view_ready = true;
     c.view_ms = now_ms() - t0;
 }

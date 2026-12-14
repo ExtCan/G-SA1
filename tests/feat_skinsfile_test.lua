@@ -3,6 +3,9 @@
 -- stopping the others ([RS2.13]), and the scan again on a real NTFS folder (G6). The whole addon through its autorun in Garry's Mod's own LuaJIT (tests/lua_host.c), tests/lua_mock.lua's DATA
 -- tree, a stand-in of the module's file-skin calls. The other R1b lanes' files (the Mod Loader reader, the pictures) are left out here (their own tests cover them); a stand-in Mod Loader branch
 -- tests the seam. Every input is this test's own words and numbers: no owner's file, no mod's file.
+-- 1.0.0-beta2 (beta 1c's part, lane b2-1c-gsa1; sadc build/research/plan100b2/1c section 7 G5-P): the rows of Super Sonic, the upgrade models, the Light Speed glow and the quills and
+-- each skin's own Quills row: F.AnimValue over every combination with a module before skin_file 2 and one at 2, the module's names present and absent; the upgrade circle's class;
+-- the words, the log lines, the rows greyed without the module. The module of the other sections is beta 1b2's (skin_file 1): their words say what it lacks.
 --   lua_host tests/feat_skinsfile_test.lua <tests dir> <addon/lua dir>
 local tests, root = arg[1] or "tests", arg[2] or "addon/lua"
 local M = host_load(host_read(tests .. "/lua_mock.lua"), "lua_mock.lua")()
@@ -185,9 +188,11 @@ do
     check(said("self-check: file.Find in DATA: names as found") ~= nil and said("module file skins: yes (libsa1 0.6.2)") ~= nil, "self-check 1: the names as found and the module's file skins")
     check(said("; file.Time in DATA: yes (a model file's time is a date)") ~= nil, "self-check 1: file.Time gives a date (the Mods page's look sees an edit of the same size by it)")
     local lz = said("sonic/Zeta Skin is \"Zeta\"")
-    check(lz and string.find(lz, "upgrades auto (found), the upgrade circle red (upgrade pieces on custom skins: beta 1c)", 1, true) ~= nil and not string.find(lz, "plate plate", 1, true)
-        and string.find(lz, "; plate \"Zeta\", colour", 1, true) ~= nil, "the listed line: the plate once, the upgrade circle red in beta 1b (%s)", tostring(lz))
-    check(said(F.BETA1C) ~= nil, "the beta 1c line")
+    check(lz and string.find(lz, "upgrades auto (found), the upgrade circle red (this G-SA1 module draws no upgrade piece on a custom skin: it needs the 1.0.0-beta2 module)", 1, true) ~= nil
+        and not string.find(lz, "plate plate", 1, true) and string.find(lz, "; plate \"Zeta\", colour", 1, true) ~= nil and string.find(lz, "; glow while Super the Super form's own; ", 1, true) ~= nil,
+        "the listed line: the plate once, the upgrade circle red with a module before skin_file 2, the glow while Super (%s)", tostring(lz))
+    check(said("custom skins in this version: the plain parts only: Super Sonic, the upgrade pieces, the aura model and the quill sway on a custom skin need the 1.0.0-beta2 module (module ") ~= nil
+        and said("beta 1c") == nil, "the module's line once: a module before skin_file 2 draws the plain parts only (no \"beta 1c\" word in the log)")
     check(I.programs == 0, "no program file was asked for")
 end
 
@@ -412,7 +417,8 @@ do
     check(said("Zeta created: over Sonic's world; its own model on Sonic's moves; voice off (voice=false); glow its colour 7f00ff; trails hue 168") ~= nil, "the created line is the skin's describe")
     check(said("self-check: Zeta: render option 12 taken by libsa1 0.6.2") ~= nil and said("gsa1.SetVoiceless(true) taken") ~= nil and voiceless[9] == true,
         "self-check 4 at the spawn: render option 12 (GLOW + TRAIL), voiceless taken")
-    check(said("Zeta does not turn Super (custom skins turn Super in beta 1c)") ~= nil and K.TurnsSuper(K.SKINS.zeta_skin) == false, "no custom skin turns Super in beta 1b")
+    check(said("self-check: Zeta's world is Sonic's own (create flags 0x0): it has no Super Sonic files: it does not turn Super") ~= nil and K.TurnsSuper(K.SKINS.zeta_skin) == false,
+        "self-check 4 at the spawn: a skin without Super Sonic files never turns Super (answer 39)")
     GSA1.Char = nil
 end
 
@@ -449,7 +455,8 @@ do
                     local rims = stv == 0 and "no limb edges held (not stitched)" or (not names and "limb edges as this module does them (it cannot hold them)")
                         or (rm == 0 and "limb edges not held (Options)") or "limb edges held where the game welds Sonic's"
                     local stw = ({ [0] = "not stitched (Options)", [1] = "stitched like Sonic's welds", [2] = "stitched halfway" })[stv]
-                    if not string.find(d, "; " .. feet .. "; " .. stw .. "; " .. rims .. "; never turns Super (beta 1c)", 1, true) then
+                    if not string.find(d, "; " .. feet .. "; " .. stw .. "; " .. rims .. "; does not turn Super: it has no Super Sonic files; its plain parts only (upgrade pieces, "
+                        .. "its aura model and the quill sway: this G-SA1 module needs the 1.0.0-beta2 module)", 1, true) then
                         words_bad[#words_bad + 1] = string.format("names %s plant %d stitch %d rims %d: \"%s\"", tostring(names), pl, stv, rm, d)
                     end
                 end
@@ -580,6 +587,203 @@ do
     F.ApplySettings(e)
 end
 
+-- G5-P (1.0.0-beta2, beta 1c's part; sadc build/research/plan100b2/1c section 7 G5-P and section 10's rows; the owner's answers 35, 37-39): THE UPGRADE MODELS, THE LIGHT SPEED GLOW,
+-- THE QUILLS AND EACH SKIN'S OWN QUILLS ROW over every combination, with a module that draws them (gsa1.FEATURES.skin_file 2) and one that does not (beta 1b2's, skin_file 1), the
+-- module's names present (libsa1.h's SA1_SKIN_ANIM_UPG_SHIFT 22, SA1_SKIN_ANIM_UPG_MASK 0xC00000, SA1_SKIN_ANIM_AURA_SHELLS 0x200000, SA1_SKIN_ANIM_QUILLS 0x100000) and absent:
+-- F.AnimValue adds a bit only with skin_file 2 and only when the module names it (RS.1); SA1_SKIN_ANIM_SUPER_OWN (0x80000) is never sent (answer 39). Then the upgrade circle's class,
+-- the log line of each row's change with the option sent at once, and the rows with their ConVars and controls (greyed without the module)
+do
+    local e = K.SKINS.test_skin_a
+    local sup, ft = G.SUPER, G.FEATURES
+    local qname = P.SkinConVarName(e, "quills")
+    local qown = GetConVar(qname)
+    local function last_said(pat)
+        for i = #logged, 1, -1 do if string.find(logged[i], pat, 1, true) then return logged[i] end end
+        return nil
+    end
+    check(qown ~= nil and GSA1.CONVARS[qname] and GSA1.CONVARS[qname].default == "-1" and GSA1.CONVARS.gsa1_skins_super.default == "1" and GSA1.CONVARS.gsa1_skins_upgrades.default == "0"
+        and GSA1.CONVARS.gsa1_skins_aura.default == "0" and GSA1.CONVARS.gsa1_skins_quills.default == "0",
+        "the defaults: custom skins turn Super 1, upgrade models 0 (as each skin says), the glow 0 (its own aura model), the quills 0 (answer 38), each skin's Quills -1 (as every custom skin)")
+    local UPG = { [0] = "upgrade pieces as its skin.ini says", [1] = "only its own upgrade pieces (Options)", [2] = "no upgrade pieces (Options)" }
+    local n, bad, words_bad = 0, {}, {}
+    for _, cfg in ipairs({ { 1, false }, { 1, true }, { 2, false }, { 2, true } }) do
+        local has, names = cfg[1] == 2, cfg[2]
+        ft.skin_file = cfg[1]
+        sup.SKIN_ANIM_UPG_SHIFT, sup.SKIN_ANIM_UPG_MASK = names and 22 or nil, names and 0xC00000 or nil
+        sup.SKIN_ANIM_AURA_SHELLS, sup.SKIN_ANIM_QUILLS = names and 0x200000 or nil, names and 0x100000 or nil
+        for up = 0, 2 do
+            for au = 0, 1 do
+                for gq = 0, 1 do
+                    for _, pq in ipairs({ -1, 0, 1 }) do
+                        n = n + 1
+                        GetConVar("gsa1_skins_upgrades"):SetString(tostring(up))
+                        GetConVar("gsa1_skins_aura"):SetString(tostring(au))
+                        GetConVar("gsa1_skins_quills"):SetString(tostring(gq))
+                        qown:SetString(tostring(pq))
+                        local q = pq == 1 or (pq == -1 and gq == 1)
+                        local on = has and names
+                        -- 36 is this skin's (GLOW 4 + GLOW_GAME 32); the upgrade field (gsa1_skins_upgrades) << 22, AURA_SHELLS 0x200000, QUILLS 0x100000
+                        local want = 36 + ((on and up ~= 0) and up * 4194304 or 0) + ((on and au == 1) and 0x200000 or 0) + ((on and q) and 0x100000 or 0)
+                        local got = K.AnimValue(e)
+                        if got ~= want or bit.band(got, 0x80000) ~= 0 then
+                            bad[#bad + 1] = string.format("skin_file %d names %s upgrades %d glow %d quills %d own %d: %d (want %d)", cfg[1], tostring(names), up, au, gq, pq, got, want)
+                        end
+                        local wd = has and string.format("; %s; the Light Speed glow %s; the quills %s", UPG[up], au == 1 and "in its shape (Options)" or "from its own aura model when it has one",
+                            q and "sway like Sonic's" or "still")
+                            or "; its plain parts only (upgrade pieces, its aura model and the quill sway: this G-SA1 module needs the 1.0.0-beta2 module)"
+                        local d = F.Describe(e)
+                        if string.sub(d, -#wd) ~= wd then words_bad[#words_bad + 1] = string.format("skin_file %d upgrades %d glow %d quills %d own %d: \"%s\"", cfg[1], up, au, gq, pq, d) end
+                    end
+                end
+            end
+        end
+    end
+    check(n == 144 and #bad == 0, "F.AnimValue over the upgrade models' 3, the glow's 2, the quills' 2 and the skin's own Quills row's 3, with skin_file 1 and 2 and the module's names present "
+        .. "and absent (144): each bit only with skin_file 2 and its name, SUPER_OWN never (%s)", table.concat(bad, "; "))
+    check(#words_bad == 0, "F.Describe's words for the 144 (%s)", table.concat(words_bad, "; "))
+    -- anchors, written out (skin_file 2, the names present)
+    ft.skin_file = 2
+    sup.SKIN_ANIM_UPG_SHIFT, sup.SKIN_ANIM_UPG_MASK, sup.SKIN_ANIM_AURA_SHELLS, sup.SKIN_ANIM_QUILLS = 22, 0xC00000, 0x200000, 0x100000
+    local function set(u, a, gq, pq)
+        GetConVar("gsa1_skins_upgrades"):SetString(tostring(u))
+        GetConVar("gsa1_skins_aura"):SetString(tostring(a))
+        GetConVar("gsa1_skins_quills"):SetString(tostring(gq))
+        qown:SetString(tostring(pq))
+        return K.AnimValue(e)
+    end
+    local def, u1, u2, a1, q1, q0 = set(0, 0, 0, -1), set(1, 0, 0, -1), set(2, 0, 0, -1), set(0, 1, 0, -1), set(0, 0, 0, 1), set(0, 0, 1, 0)
+    set(0, 0, 0, -1)
+    check(def == 36 and u1 == 4194340 and u2 == 8388644 and a1 == 2097188 and q1 == 1048612 and q0 == 36,
+        "the defaults send 36 (no new bit); only its own pieces 4194340 (36 + 1 << 22), none 8388644 (36 + 2 << 22); a glow in its shape 2097188 (36 + 0x200000); its own Quills row on "
+        .. "1048612 (36 + 0x100000); its own row off over the box on: 36 (%d %d %d %d %d %d)", def, u1, u2, a1, q1, q0)
+    -- the upgrade circle's class (Character Select's ball, keys 5): libsa1's report word, lowered by gsa1_skins_upgrades (1: only its own pieces, so a "full" counts its own ring and
+    -- shoes; 2: none) with skin_file 2; libsa1's own word with skin_file 1
+    local function cls(drawn, own, u)
+        GetConVar("gsa1_skins_upgrades"):SetString(tostring(u))
+        return F.UpgradeClass({ ini_upgrades = "full", report = drawn and { upgrades_drawn = drawn, upg_own = own } or nil })
+    end
+    local c2 = { cls("full", { "ring", "shoes" }, 0), cls("full", { "ring", "shoes" }, 1), cls("full", { "ring", "shoes" }, 2), cls("full", { "ring" }, 1), cls("full", {}, 1),
+                 cls("partial", { "ring" }, 0), cls("partial", { "ring" }, 1), cls("partial", { "ring" }, 2), cls("none", {}, 0), cls(nil, nil, 0) }
+    ft.skin_file = 1
+    local c1 = { cls("full", {}, 2), cls("partial", {}, 1), cls("none", {}, 0) }
+    ft.skin_file = 2
+    GetConVar("gsa1_skins_upgrades"):SetString("0")
+    check(table.concat(c2, " ") == "full full none partial none partial partial none none none" and table.concat(c1, " ") == "full partial none",
+        "the upgrade circle's class: libsa1's word, lowered by gsa1_skins_upgrades with skin_file 2 (%s); libsa1's own word with skin_file 1 (%s)", table.concat(c2, " "), table.concat(c1, " "))
+    local keep = e.report
+    e.report = { upgrades_drawn = "full", upg_own = { "ring" }, files = keep and keep.files }
+    F.ApplySettings(e)
+    local before = e.upgrade_model_compatibility
+    GetConVar("gsa1_skins_upgrades"):SetString("1")
+    local after1 = e.upgrade_model_compatibility
+    GetConVar("gsa1_skins_upgrades"):SetString("2")
+    local after2 = e.upgrade_model_compatibility
+    GetConVar("gsa1_skins_upgrades"):SetString("0")
+    local back = e.upgrade_model_compatibility
+    e.report = keep
+    F.ApplySettings(e)
+    check(before == "full" and after1 == "partial" and after2 == "none" and back == "full", "the circle follows the row at once (full, its own ring only: partial, none: none, back: %s %s %s %s)",
+        tostring(before), tostring(after1), tostring(after2), tostring(back))
+    -- each row's change: its log line, and the worn custom skin's option sent at once (never Metal Sonic's)
+    GSA1.Char = { id = 23, skin = e, kind = 0, title = "Test Rider" }
+    options = {}
+    GetConVar("gsa1_skins_quills"):SetString("1")
+    local lq, sq = last_said("custom skins' quills sway like Sonic's: on (gsa1_skins_quills 1): 1 worn skins changed at once (a skin's own Quills row wins)"), options[#options]
+    GetConVar("gsa1_skins_quills"):SetString("0")
+    GetConVar("gsa1_skins_upgrades"):SetString("2")
+    local lu, su = last_said("upgrade models on custom skins: no upgrade pieces (Options) (gsa1_skins_upgrades 2): 1 worn skins changed at once"), options[#options]
+    GetConVar("gsa1_skins_upgrades"):SetString("0")
+    GetConVar("gsa1_skins_aura"):SetString("1")
+    local la, sa = last_said("a custom skin's Light Speed glow: always a glow in its shape (gsa1_skins_aura 1): 1 worn skins changed at once"), options[#options]
+    GetConVar("gsa1_skins_aura"):SetString("0")
+    qown:SetString("1")
+    F.SkinChanged(e, "quills")
+    local lo, so = last_said("its own setting \"quills\" is now 1 (" .. qname .. "): 1 worn changed at once; the quills now sway like Sonic's"), options[#options]
+    qown:SetString("-1")
+    F.SkinChanged(e, "quills")
+    local lod = last_said("its own setting \"quills\" is now -1 (" .. qname .. "): 1 worn changed at once; the quills now stay still (as every custom skin)")
+    check(lq ~= nil and sq and sq.id == 23 and sq.v == 1048612 and lu ~= nil and su and su.v == 8388644 and la ~= nil and sa and sa.v == 2097188 and lo ~= nil and so and so.v == 1048612
+        and lod ~= nil and not string.find(lq .. lu .. la .. lo, "nothing is sent", 1, true),
+        "each row's log line and the worn skin's option at once: quills %s, upgrades %s, glow %s, its own Quills %s (\"%s\"; \"%s\")", sq and tostring(sq.v) or "none",
+        su and tostring(su.v) or "none", sa and tostring(sa.v) or "none", so and tostring(so.v) or "none", tostring(lq), tostring(lo))
+    ft.skin_file = 1
+    options = {}
+    GetConVar("gsa1_skins_aura"):SetString("1")
+    local l1, s1 = last_said("a custom skin's Light Speed glow: always a glow in its shape (gsa1_skins_aura 1): 1 worn skins changed at once; this G-SA1 module needs the 1.0.0-beta2 module: nothing is sent"),
+        options[#options]
+    GetConVar("gsa1_skins_aura"):SetString("0")
+    ft.skin_file = 2
+    check(l1 ~= nil and s1 and s1.v == 36, "with skin_file 1 the line says nothing is sent, and the option stays 36 (%s)", s1 and tostring(s1.v) or "none")
+    GSA1.Char = { id = 24, skin = K.SKINS.metalsonic, kind = 0, title = "Metal Sonic" }
+    options = {}
+    GetConVar("gsa1_skins_quills"):SetString("1")
+    GetConVar("gsa1_skins_upgrades"):SetString("1")
+    GetConVar("gsa1_skins_quills"):SetString("0")
+    GetConVar("gsa1_skins_upgrades"):SetString("0")
+    check(#options == 0 and K.AnimValue(K.SKINS.metalsonic) == 1 + 4 + 8, "never on Metal Sonic, whose render option stays beta 1a's (%d)", K.AnimValue(K.SKINS.metalsonic))
+    GSA1.Char = nil
+    GetConVar("gsa1_skins_super"):SetString("0")
+    local ls0 = last_said("custom skins can turn Super Sonic: off (gsa1_skins_super 0): a custom skin you wear is made again where it stands")
+    GetConVar("gsa1_skins_super"):SetString("1")
+    check(ls0 ~= nil and last_said("custom skins can turn Super Sonic: on (gsa1_skins_super 1)") ~= nil, "gsa1_skins_super's changes in the log (\"%s\")", tostring(ls0))
+    -- the rows: the four on the page's top and each skin's Quills row, each a control on its ConVar; greyed (SetEnabled(false)) with a greyed line while skin_file is below 2
+    local function build(file)
+        ft.skin_file = file
+        local rows = {}
+        local function row(kind, a, b)
+            local p = { kind = kind, a = a, b = b }
+            function p:AddChoice(t, d) self.items = self.items or {} self.items[#self.items + 1] = { t, d } end
+            function p:SetTextColor() end
+            function p:SetEnabled(on2) self.enabled = on2 end
+            rows[#rows + 1] = p
+            return p
+        end
+        local form = { Help = function(_, t) return row("Help", t) end, ControlHelp = function(_, t) return row("ControlHelp", t) end, CheckBox = function(_, l, c) return row("CheckBox", l, c) end,
+                       ComboBox = function(_, l) return row("ComboBox", l) end, Button = function(_, l, c) return row("Button", l, c) end, NumSlider = function(_, l, c) return row("NumSlider", l, c) end }
+        for _, r in ipairs(P.GlobalRows) do if r.id == "gsa1_skins" then r.builder(form) end end
+        for _, r in ipairs(P.SkinRows) do if r.id == "gsa1_skin" then r.builder(form, e) end end
+        local by, helps = {}, {}
+        for _, p in ipairs(rows) do
+            local cvn = (p.kind == "CheckBox" and p.b) or p.gsa1ConVar
+            if cvn then by[cvn] = p end
+            if p.kind == "ControlHelp" or p.kind == "Help" then helps[#helps + 1] = tostring(p.a) end
+        end
+        return by, table.concat(helps, "\n")
+    end
+    local by1, h1 = build(1)
+    local by2, h2 = build(2)
+    local function items(p)
+        local t = {}
+        for _, it in ipairs(p and p.items or {}) do t[#t + 1] = it[2] .. "=" .. it[1] end
+        return table.concat(t, "; ")
+    end
+    local want_rows = {
+        { "gsa1_skins_super", "CheckBox", "Custom skins can turn Super Sonic", "" },
+        { "gsa1_skins_upgrades", "ComboBox", "Upgrade models on custom skins", "0=As each skin says; 1=Only a skin's own pieces; 2=None" },
+        { "gsa1_skins_aura", "ComboBox", "A custom skin's Light Speed glow", "0=Its own aura model when it has one; 1=Always a glow in the skin's shape" },
+        { "gsa1_skins_quills", "CheckBox", "Custom skins' quills sway like Sonic's", "" },
+        { qname, "ComboBox", "Quills", "-1=As for every custom skin (the rows above); 1=Sway like Sonic's; 0=Stay still" },
+    }
+    local rbad = {}
+    for _, w in ipairs(want_rows) do
+        local p1, p2 = by1[w[1]], by2[w[1]]
+        if not (p1 and p2 and p1.kind == w[2] and p1.a == w[3] and items(p1) == w[4] and GSA1.CONVARS[w[1]] ~= nil) then
+            rbad[#rbad + 1] = string.format("%s: %s \"%s\" [%s]", w[1], p1 and p1.kind or "none", p1 and tostring(p1.a) or "", items(p1))
+        elseif p1.enabled ~= false or p2.enabled == false then
+            rbad[#rbad + 1] = string.format("%s: enabled %s with skin_file 1, %s with 2", w[1], tostring(p1.enabled), tostring(p2.enabled))
+        end
+    end
+    check(#rbad == 0, "the five rows, each a control on its ConVar with its words and choices; greyed with skin_file 1, usable with 2 (%s)", table.concat(rbad, "; "))
+    check(string.find(h1, "(These four rows need the 1.0.0-beta2 module: this G-SA1 module draws a custom skin's plain parts only.)", 1, true) ~= nil
+        and string.find(h1, "Quills, Super Sonic and the upgrade pieces on custom skins need the 1.0.0-beta2 module", 1, true) ~= nil
+        and not string.find(h2, "1.0.0-beta2 module", 1, true) and not string.find(h1 .. h2, "beta 1c", 1, true)
+        and string.find(h2, "Super Sonic: it does not turn Super: it has no Super Sonic files", 1, true) ~= nil,
+        "the greyed lines with skin_file 1 only; the skin's live Super Sonic line; no \"beta 1c\" word")
+    ft.skin_file = 1
+    sup.SKIN_ANIM_UPG_SHIFT, sup.SKIN_ANIM_UPG_MASK, sup.SKIN_ANIM_AURA_SHELLS, sup.SKIN_ANIM_QUILLS = nil, nil, nil, nil
+    F.ApplySettings(e)
+end
+
 -- the life icon filter (H2)
 do
     local z = K.SKINS.zeta_skin
@@ -667,10 +871,11 @@ do
     local y = { ini_upgrades = "partial", report = { upgrades_drawn = "none" } }
     local z = { ini_upgrades = "auto", report = { upgrades_drawn = "full" } }
     check(F.UpgradeClass(x) == "none" and F.UpgradeClass(y) == "none" and F.UpgradeClass(z) == "full",
-        "the upgrade circle: red while checking and while libsa1 draws none (a skin.ini full or partial included); libsa1's own class when it draws one (beta 1c)")
+        "the upgrade circle: red while checking and while libsa1 draws none (a skin.ini full or partial included); libsa1's own class when it draws one")
     local r = row_of("Test Skin (A)")
     local dl = r and table.concat(F.DetailLines(r), "\n") or ""
-    check(string.find(dl, "upgrades none (the upgrade circle red: upgrade pieces on custom skins: beta 1c)", 1, true) ~= nil, "the Mods page's read-out says so (%s)", string.sub(dl, 1, 200))
+    check(string.find(dl, "upgrades none (the upgrade circle red: this G-SA1 module draws no upgrade piece on a custom skin: it needs the 1.0.0-beta2 module)", 1, true) ~= nil
+        and string.find(dl, "\nSuper Sonic: it does not turn Super: it has no Super Sonic files", 1, true) ~= nil, "the Mods page's read-out says so (%s)", string.sub(dl, 1, 300))
 end
 
 -- Load custom skins off and on

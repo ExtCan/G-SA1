@@ -769,23 +769,30 @@ end
 -- go through to the server, where the gamemode's PlayerDeathThink respawns it (the interaction feature holds that back
 -- while the character is about to bring the player back); 0.9.1 cleared them and a dead G-SA1 player never came back
 local DEAD_KEEP = bit.bor(IN_JUMP or 2, IN_ATTACK or 1, IN_ATTACK2 or 2048)
+-- 1.0.0-beta2 (sadc docs/research/gsa1_100_photo.md 4.2, 4.4, 4.13; gsa1_100_b2.md 4.2 b2-cast): the user command's keys as the game's stick and buttons, ONE function for your character and photo mode's
+-- cast (the driven member, feat/cl_cast.lua; the photo menu's "drive yourself"). Moved out of the CreateMove hook below unchanged: tests/feat_cast_test.lua's golden input test feeds recorded commands through
+-- beta 1b2's hook and this one and compares the game's input byte for byte. out: a table that gets sx, sy, buttons (returned)
+function GSA1.InputFromCmd(cmd, out)
+    local fs = math.max(cv_fwd and cv_fwd:GetFloat() or 10000, 1)
+    local ss = math.max(cv_side and cv_side:GetFloat() or 10000, 1)
+    local x, y = cmd:GetSideMove() / ss, cmd:GetForwardMove() / fs
+    local m = math.sqrt(x * x + y * y)
+    if m > 1 then x, y = x / m, y / m end
+    if cmd:KeyDown(IN_WALK) then x, y = x * 0.5, y * 0.5 end
+    local b = 0
+    if cmd:KeyDown(IN_JUMP) then b = bit.bor(b, BTN_JUMP) end
+    if cmd:KeyDown(IN_DUCK) or cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2) then b = bit.bor(b, BTN_ACTION) end
+    if cmd:KeyDown(IN_RELOAD) then b = bit.bor(b, BTN_ACTION2) end
+    out.sx, out.sy, out.buttons = x, y, b
+    return out
+end
 hook.Add("CreateMove", "gsa1_input", GSA1.Guard("CreateMove", function(cmd)
     if not GSA1.Char then return end
     if GSA1.PhotoCmd then GSA1.PhotoCmd(cmd) end
     if GSA1.InputBlocked and GSA1.InputBlocked() then
         input_state.sx, input_state.sy, input_state.buttons = 0, 0, 0
     else
-        local fs = math.max(cv_fwd and cv_fwd:GetFloat() or 10000, 1)
-        local ss = math.max(cv_side and cv_side:GetFloat() or 10000, 1)
-        local x, y = cmd:GetSideMove() / ss, cmd:GetForwardMove() / fs
-        local m = math.sqrt(x * x + y * y)
-        if m > 1 then x, y = x / m, y / m end
-        if cmd:KeyDown(IN_WALK) then x, y = x * 0.5, y * 0.5 end
-        local b = 0
-        if cmd:KeyDown(IN_JUMP) then b = bit.bor(b, BTN_JUMP) end
-        if cmd:KeyDown(IN_DUCK) or cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2) then b = bit.bor(b, BTN_ACTION) end
-        if cmd:KeyDown(IN_RELOAD) then b = bit.bor(b, BTN_ACTION2) end
-        input_state.sx, input_state.sy, input_state.buttons = x, y, b
+        GSA1.InputFromCmd(cmd, input_state)
         if GSA1.PadView then GSA1.PadView(cmd) end
     end
     local keep = 0
@@ -833,7 +840,9 @@ local function update_audio()
         end
         origin, ang = audio_eye, audio_ang
     end
-    local paused = game_paused() or (cv_mute_focus and cv_mute_focus:GetBool() and not system.HasFocus()) or (GSA1.PhotoFrozen ~= nil and GSA1.PhotoFrozen())
+    -- (1.0.0-beta2: GSA1.PhotoPaused, feat/cl_photo.lua: frozen and nobody of yours Live or driven)
+    local photo = GSA1.PhotoPaused or GSA1.PhotoFrozen
+    local paused = game_paused() or (cv_mute_focus and cv_mute_focus:GetBool() and not system.HasFocus()) or (photo ~= nil and photo())
     -- (0.9.4d: the listener's axes into reused Vectors, not two new ones a frame)
     local fwd, up
     if GSA1.AngleAxes then
@@ -854,6 +863,8 @@ local events = {}               -- gsa1.PollEvents' table (reused, with its even
 function GSA1.DispatchEvent(C, e, now)
     if C and e.character == C.id then return on_event(C, e, now) end
     if GSA1.FollowerEvent and GSA1.FollowerEvent(e, now) then return end
+    -- 1.0.0-beta2: photo mode's cast (feat/cl_cast.lua): its worlds' events never reach your character (photo 3.3, census C14)
+    if GSA1.CastEvent and GSA1.CastEvent(e, now) then return end
     if C then return on_event(C, e, now) end
 end
 
@@ -869,13 +880,17 @@ end
 local function tick_character(now)
     local C = GSA1.Char
     if not C or not GSA1.mod then return end
-    if GSA1.PhotoFrozen and GSA1.PhotoFrozen() then C.last = now return end
+    -- 0.9.9d's freeze; 1.0.0-beta2 (photo 4.1, 4.12): GSA1.PhotoHolds(C) (feat/cl_photo.lua): true held (no call at all), false ticks (Live or driven in photo mode), a number: one tick of that dt
+    local hold
+    if GSA1.PhotoHolds then hold = GSA1.PhotoHolds(C) elseif GSA1.PhotoFrozen then hold = GSA1.PhotoFrozen() end
+    if hold == true then C.last = now return end
     local dt = math.Clamp(now - C.last, 0, 0.25)
     C.last = now
     -- paused now, or during the frame that just ended (Think does not run while single player is paused, so the first
     -- Think after the escape menu saw the whole pause: cl_hitch.lua's note)
     if game_paused() or (GSA1.Hitch and GSA1.Hitch.tickPaused) then dt = 0 end
     dt = dt * (cv_timescale and cv_timescale:GetFloat() or 1)
+    if type(hold) == "number" then dt = hold end
     -- the stick's frame: the view's yaw, or a feature's (GSA1.TickYaw: the fishing camera, 0.9.6)
     local yaw = GSA1.TickYaw and GSA1.TickYaw(C) or LocalPlayer():EyeAngles().y
     local sx, sy, buttons = input_state.sx, input_state.sy, input_state.buttons

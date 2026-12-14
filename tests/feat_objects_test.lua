@@ -1702,6 +1702,577 @@ do
     M.frame(1 / 60)
 end
 
+-- 1.0.0-beta2 (lane b2-o-gsa1; gsa1_100_set.md 3.5, 11.3; gsa1_100_plan.md 3.4; the design gsa1_100_b2.md 4.1, M-5,
+-- M-18): THE SET CATALOGUE O.ROWS, the row classes, the spawn tab's groups, the Objects page's hook --------------------------
+local ROW_A = { "gsa1_obj_spring", "gsa1_obj_spring_air", "gsa1_obj_spring_wide", "gsa1_obj_dash", "gsa1_obj_jump_panel",
+                "gsa1_vol_cube", "gsa1_vol_cylinder", "gsa1_vol_sphere", "gsa1_vol_wall" }
+local ROW_B = { "gsa1_obj_checkpoint", "gsa1_obj_switch", "gsa1_obj_switch_rings", "gsa1_obj_switch_rings_v",
+                "gsa1_obj_spikes", "gsa1_obj_ironball", "gsa1_obj_ironball_moving", "gsa1_obj_rocket_h", "gsa1_obj_rocket_v" }
+do
+-- R1. the ids: every row of set 3.5 this round has (1 .. 24 and the board boxes 1001 / 1002); 25 .. 28 and 1000 not yet
+local ids, seen = {}, {}
+for _, r in ipairs(O.ROWS) do
+    if not seen[r.id] then
+        seen[r.id] = true
+        ids[#ids + 1] = r.id
+    end
+end
+table.sort(ids)
+local want = {}
+for i = 1, 24 do want[#want + 1] = i end
+want[#want + 1], want[#want + 2] = 1001, 1002
+local same = #ids == #want
+for i = 1, #want do same = same and ids[i] == want[i] end
+check(same and O.ROW_BY_ID[25] == nil and O.ROW_BY_ID[28] == nil and O.ROW_BY_ID[1000] == nil and
+    #O.ROW_BY_ID[2] == 2 and #O.ROWS_BY_CLASS.gsa1_obj_rocket_h == 2 and #O.ROWS_BY_CLASS.gsa1_obj_rocket_v == 2 and
+    O.ROWS_VERSION == "1.0",
+    "O.ROWS (SET catalogue %s): the ids 1 .. 24, 1001, 1002 (%d ids, %d rows); 25 .. 28 and 1000 come with their rounds; id 2 "
+    .. "has the line and the circle, a rocket class plain and armed", tostring(O.ROWS_VERSION), #ids, #O.ROWS)
+
+-- R2. the columns' bounds, transcribed from set 3.5's table (independently of sh_objects.lua): { id, col, lo, hi, int }
+local BOUNDS = {
+    { 2, "sx", 1, 128, true }, { 3, "sx", 0, 8, true }, { 4, "sx", 0, 8, true },
+    { 5, "sx", -10, 4000 }, { 5, "sy", -10, 4000 }, { 5, "sz", -10, 4000 }, { 6, "sx", -10, 4000 }, { 7, "sz", -10, 4000 },
+    { 8, "sy", -10, 4000 }, { 9, "sy", -5, 60 }, { 10, "sx", 0, 300 }, { 10, "sy", -5, 60 }, { 11, "sx", 0, 16 },
+    { 11, "sy", -5, 60 }, { 12, "sx", 0, 100 }, { 12, "sy", 0, 600 }, { 13, "sx", 0, 9, true },
+    { 15, "sx", 0, 4, true }, { 15, "sy", 0, 31, true }, { 15, "sz", 0, 3600 }, { 16, "sx", 0, 1000 }, { 16, "sy", 0, 1000 },
+    { 16, "sz", -18, 1000 }, { 17, "sx", 0, 1000 }, { 17, "sy", 0, 1000 }, { 17, "sz", -18, 1000 },
+    { 18, "sx", 0, 16, true }, { 18, "sz", 0, 16, true }, { 19, "sx", -100, 100 }, { 19, "sy", -1000, 1000 },
+    { 19, "sz", -20000, 20000 }, { 20, "sx", 0, 1000 }, { 20, "sy", 0, 1000 },
+    { 21, "sx", -32768, 32768 }, { 22, "sy", -32768, 32768 }, { 23, "sz", -32768, 32768 }, { 24, "sx", -32768, 32768 },
+    { 1001, "sx", 32, 8192 }, { 1001, "sy", 32, 8192 }, { 1001, "sz", 32, 8192 }, { 1002, "sz", 32, 8192 },
+}
+-- the columns the game does not read (set 3.5 "not read"): never a column
+local NOT_READ = { { 1, "sx" }, { 1, "sy" }, { 1, "sz" }, { 3, "sy" }, { 3, "sz" }, { 4, "sy" }, { 4, "sz" }, { 9, "sx" },
+                   { 9, "sz" }, { 10, "sz" }, { 11, "sz" }, { 12, "sz" }, { 13, "sy" }, { 13, "sz" }, { 14, "sx" },
+                   { 14, "sy" }, { 14, "sz" }, { 18, "sy" }, { 20, "sz" } }
+local bad = {}
+for _, b in ipairs(BOUNDS) do
+    for _, r in ipairs(O.ROW_BY_ID[b[1]]) do
+        local c = r.cols and r.cols[b[2]]
+        if not (c and c.lo == b[3] and c.hi == b[4] and (c.int == true) == (b[5] == true)) then
+            bad[#bad + 1] = b[1] .. "." .. b[2]
+        end
+    end
+end
+for _, b in ipairs(NOT_READ) do
+    for _, r in ipairs(O.ROW_BY_ID[b[1]]) do
+        if r.cols and r.cols[b[2]] then bad[#bad + 1] = b[1] .. "." .. b[2] .. " (not read)" end
+    end
+end
+check(#bad == 0, "every column's bounds are set 3.5's (%d columns), the \"not read\" ones are no column (%d)%s", #BOUNDS,
+    #NOT_READ, #bad > 0 and (": " .. table.concat(bad, ", ")) or "")
+
+-- R3. the words and the rotation axes (set 3.5's Rot column and Words)
+local WORDS = { { 16, "wx", 0, 31 }, { 17, "wx", 0, 31 }, { 18, "wx", 0, 0xC000, { 0, 0x4000, 0x8000, 0xC000 } },
+                { 19, "wy", 0, 0xFFFF }, { 20, "wz", 0, 1, { 0, 1 } }, { 23, "wx", 0, 15 }, { 24, "wx", 0, 15 } }
+local ROT = { [1] = "-Y-", [2] = "EEE", [4] = "EEE", [5] = "EEE", [8] = "EEE", [9] = "EEE", [13] = "EEE", [14] = "EEE",
+              [15] = "EEE", [16] = "WY-", [17] = "WY-", [18] = "WY-", [19] = "EWE", [20] = "EEW", [21] = "-Y-",
+              [22] = "-Y-", [23] = "WY-", [24] = "WY-" }
+local wbad = {}
+for _, w in ipairs(WORDS) do
+    local r = O.ROW_BY_ID[w[1]][1]
+    local s = r.words and r.words[w[2]]
+    local ok = s and s.lo == w[3] and s.hi == w[4] and s.int == true
+    if ok and w[5] then ok = s.values and #s.values == #w[5] and s.values[2] == w[5][2] end
+    if not ok then wbad[#wbad + 1] = w[1] .. "." .. w[2] end
+    for k in pairs(r.words or {}) do
+        local axis = ({ wx = 1, wy = 2, wz = 3 })[k]
+        if r.rot[axis] ~= "W" then wbad[#wbad + 1] = w[1] .. " " .. k .. " on a non-W axis" end
+    end
+end
+for id, rot in pairs(ROT) do
+    local r = O.ROW_BY_ID[id][1]
+    if table.concat(r.rot) ~= rot then wbad[#wbad + 1] = id .. " rot " .. table.concat(r.rot) end
+    for i = 1, 3 do
+        local k = ({ "wx", "wy", "wz" })[i]
+        if r.rot[i] == "W" and not (r.words and r.words[k]) then wbad[#wbad + 1] = id .. " W without " .. k end
+    end
+end
+check(#wbad == 0, "the raw words (%d) on their W axes with set 3.5's bounds (switch ids 0..31, armed 0..15, spikes' four "
+    .. "orientations, the iron ball's spin 0..65535, ground move 0 / 1) and every row's rotation axes%s", #WORDS,
+    #wbad > 0 and (": " .. table.concat(wbad, ", ")) or "")
+
+-- R4. the NetworkVars each column, word and flag sets exist in O.CLASS_VARS with the right type; slots unique per class
+-- and clear of the base's (Int 0 / 1 / 31, Bool 0, Float 0 / 1)
+local vbad = {}
+for _, r in ipairs(O.ROWS) do
+    if not r.own then
+        local vars = O.CLASS_VARS[r.class]
+        local byname = {}
+        for _, v in ipairs(vars or {}) do byname[v[3]] = v end
+        if not vars then vbad[#vbad + 1] = r.class .. ": no vars" end
+        for k, c in pairs(r.cols or {}) do
+            local v = c.var and byname[c.var]
+            local want_t = c.comp and "Vector" or (c.int and "Int") or "Float"
+            if not (v and v[1] == want_t) then vbad[#vbad + 1] = r.id .. "." .. k .. " " .. tostring(c.var) end
+        end
+        for k, w in pairs(r.words or {}) do
+            local v = byname[w.var]
+            if not (v and v[1] == "Int") then vbad[#vbad + 1] = r.id .. "." .. k .. " " .. tostring(w.var) end
+        end
+        if r.flag and not (byname[r.flag.var] and byname[r.flag.var][1] == "Bool") then vbad[#vbad + 1] = r.id .. " flag" end
+    end
+end
+for cls, vars in pairs(O.CLASS_VARS) do
+    local slots = { ["Int:0"] = "base", ["Int:1"] = "base", ["Int:31"] = "base", ["Bool:0"] = "base",
+                    ["Float:0"] = "base", ["Float:1"] = "base" }
+    local names = {}
+    for _, v in ipairs(vars) do
+        local key = v[1] .. ":" .. v[2]
+        if slots[key] or names[v[3]] then vbad[#vbad + 1] = cls .. " " .. key .. " " .. v[3] end
+        slots[key], names[v[3]] = v[3], true
+    end
+end
+check(#vbad == 0, "every column / word / flag of the row classes has its NetworkVar in O.CLASS_VARS (Float, Int, a "
+    .. "Vector's component, a Bool flag); slots unique per class and clear of gsa1_base's%s", #vbad > 0 and
+    (": " .. table.concat(vbad, ", ")) or "")
+
+-- R5. the bounds as values (O.ValueOk): refusals one step past each end, whole numbers, nan / inf
+local sw = O.ROW_BY_ID[15][1]
+local sp = O.ROW_BY_ID[18][1]
+local bon = O.ROW_BY_ID[1001][1]
+local n = 0 / 0
+check(O.ValueOk(sw.cols.sy, 31) and not O.ValueOk(sw.cols.sy, 32) and not O.ValueOk(sw.cols.sy, -1) and
+    not O.ValueOk(sw.cols.sy, 1.5) and O.ValueOk(sw.cols.sz, 12.5) and not O.ValueOk(sw.cols.sz, n) and
+    not O.ValueOk(sw.cols.sz, math.huge) and O.ValueOk(sp.words.wx, 0x4000) and not O.ValueOk(sp.words.wx, 0x2000) and
+    O.ValueOk(bon.keys.enabled, true) and O.ValueOk(bon.keys.enabled, 0) and not O.ValueOk(bon.keys.enabled, 2) and
+    O.ValueOk(bon.keys.push, 2) and not O.ValueOk(bon.keys.push, 3) and not O.ValueOk(O.BASE_KEYS.kinds, 512) and
+    O.ValueOk(O.BASE_KEYS.respawn, 3600) and not O.ValueOk(O.BASE_KEYS.respawn, 3601),
+    "O.ValueOk: switch ID 31 yes, 32 / -1 / 1.5 no; Timer 12.5 yes, nan / inf no; spikes 0x4000 yes, 0x2000 no; Board On's "
+    .. "enabled true / 0, not 2; push 2 not 3; kinds 512 no; respawn 3600 yes, 3601 no")
+
+-- R6. a file line's row (O.RowFor) and an entity's (O.RowOf)
+local fake = setmetatable({ cls = "gsa1_obj_rocket_h", dt = { Armed = true } }, { __index = EMT })
+fake.GetArmed = function(s) return s.dt.Armed end
+local armed = O.RowOf(fake)
+fake.dt.Armed = false
+local plain = O.RowOf(fake)
+check(O.RowFor(2, { sz = 0 }).class == "gsa1_obj_ring_line" and O.RowFor(2, { sz = 1 }).class == "gsa1_obj_ring_circle" and
+    O.RowFor(2, { sz = 2 }) == nil and O.RowFor(25, {}) == nil and O.RowFor(23, {}).class == "gsa1_obj_rocket_h" and
+    O.RowFor(1002, {}).class == "gsa1_board_off" and armed and armed.id == 23 and plain and plain.id == 21,
+    "O.RowFor: type 2 by its sz (line 0, circle 1, 2 none), 25 none (later), 23 the rocket, 1002 Board Off; O.RowOf: a "
+    .. "rocket by its Armed box (%s / %s)", armed and armed.id or "?", plain and plain.id or "?")
+
+-- R7. the board boxes (M-18): sizes 32..8192, their keys bounded as their Edit rows, no kinds= / respawn=
+local boff = O.ROW_BY_ID[1002][1]
+local bk = {}
+for k in pairs(bon.keys) do bk[#bk + 1] = k end
+table.sort(bk)
+local ok_keys = table.concat(bk, " ") == "enabled ground push refill refillafter uses" and bon.keys.base == nil and
+    boff.keys.enabled and boff.keys.uses and boff.keys.refill == nil and boff.keys.base == nil and
+    bon.keys.refillafter.lo == 0 and bon.keys.refillafter.hi == 600 and bon.keys.ground.hi == 3 and bon.keys.uses.hi == 1 and
+    bon.host and boff.host and bon.cols.sx.var == "Width" and bon.cols.sy.var == "Length" and bon.cols.sz.var == "Height"
+check(ok_keys, "Board On (1001) and Board Off (1002): width / length / height 32..8192 HU in sx / sy / sz; Board On's keys %s; "
+    .. "Board Off's enabled, uses; neither has kinds= or respawn= (they have neither NetworkVar)", table.concat(bk, ", "))
+end
+
+-- R8. the row classes in both realms: spawnable on gsa1_base, their NetworkVars from O.CLASS_VARS, Kinds on every object
+do
+local loaded, lerr = pcall(function()
+    for _, cls in ipairs(ROW_A) do
+        load_entity(S, cls)
+        load_entity(nil, cls)
+    end
+end)
+local good, badc = 0, {}
+for _, cls in ipairs(ROW_A) do
+    local c, s = CCLASSES[cls], SCLASSES[cls]
+    local e = c and new_entity(CCLASSES, cls, 1)
+    local vars = O.CLASS_VARS[cls] or {}
+    local all = e ~= nil and e.GetKinds ~= nil and e.types.Kinds == "Int"
+    for _, v in ipairs(vars) do
+        all = all and e["Get" .. v[3]] ~= nil and e.types[v[3]] == v[1]
+    end
+    if c and s and all and c.Spawnable == true and c.Base == "gsa1_base" and c.GSA1Object == true and
+        c.ScriptedEntityType == "gsa1_object" and O.BY_CLASS[cls] and O.BY_CLASS[cls].row then
+        good = good + 1
+    else
+        badc[#badc + 1] = cls
+    end
+end
+local dash = new_entity(CCLASSES, "gsa1_obj_dash", 2)
+local ring = new_entity(CCLASSES, "gsa1_obj_ring", 3)
+check(loaded and good == #ROW_A and dash.edit.speed and dash.edit.speed.max == 100 and dash.edit.disabletime and
+    dash.edit.disabletime.max == 600 and ring.GetKinds ~= nil and ring.types.Kinds == "Int",
+    "the nine 100-A classes load in both realms, Spawnable on gsa1_base, every NetworkVar of O.CLASS_VARS made by the base "
+    .. "(%d of %d; the Dash Panel's Speed 0..100 and Disable time 0..600 in Edit Properties); every object, a Ring too, has "
+    .. "Kinds (Int 31) %s", good, #ROW_A, loaded and (#badc > 0 and ("bad: " .. table.concat(badc, " ")) or "") or
+    tostring(lerr))
+
+-- R9. the groups (O.CategoryClasses), the spawn tab's order (plan 3.4), how each looks (O.LookOf)
+local function list(name) return table.concat(O.CategoryClasses(name), " ") end
+local cats = {}
+for _, c in ipairs(GSA1.SpawnTab.CATEGORIES) do cats[#cats + 1] = c.name end
+local vol = new_entity(CCLASSES, "gsa1_vol_cube", 4)
+local spr = new_entity(CCLASSES, "gsa1_obj_spring", 5)
+check(list("Springs and Panels") == "gsa1_obj_spring gsa1_obj_spring_air gsa1_obj_spring_wide gsa1_obj_dash gsa1_obj_jump_panel"
+    and list("Invisible") == "gsa1_vol_cube gsa1_vol_cylinder gsa1_vol_sphere gsa1_vol_wall" and
+    list("Checkpoints and Switches") == "gsa1_obj_checkpoint gsa1_obj_switch gsa1_obj_switch_rings gsa1_obj_switch_rings_v" and
+    list("Hazards") == "gsa1_obj_spikes gsa1_obj_ironball gsa1_obj_ironball_moving" and
+    list("Rockets") == "gsa1_obj_rocket_h gsa1_obj_rocket_v" and table.concat(cats, ", ") ==
+    "Rings and Item Boxes, Springs and Panels, Checkpoints and Switches, Hazards, Rockets, Invisible" and
+    O.LookOf(vol) == "hidden" and O.LookOf(spr) == "solid" and O.LookOf(ring) == "solid",
+    "the spawn tab's groups in plan 3.4's order (%s), each listing its row classes; O.LookOf: an invisible box hidden, a "
+    .. "spring and a ring solid", table.concat(cats, ", "))
+
+-- R10. the Objects page's hook (M-5): every GSA1ObjectsPageExtra listener runs inside O.Page, one that fails is said on
+-- the page and the page goes on
+local saved_gt = hook.GetTable
+hook.GetTable = function() return M.hooks end
+local ran = {}
+hook.Add("GSA1ObjectsPageExtra", "b_test", function(p) ran[#ran + 1] = "b" p:CheckBox("extra row", "gsa1_test_extra") end)
+hook.Add("GSA1ObjectsPageExtra", "a_test", function(p) ran[#ran + 1] = "a" error("broken listener") end)
+local helps, boxes = {}, {}
+local P = setmetatable({}, { __index = function(t, k)
+    return function(self, a, b)
+        if k == "Help" then helps[#helps + 1] = tostring(a) end
+        if k == "CheckBox" then boxes[#boxes + 1] = tostring(b) end
+        return setmetatable({}, getmetatable(t))
+    end
+end })
+local okp, perr = pcall(O.Page, P)
+local said = false
+for _, h in ipairs(helps) do if string.find(h, "a_test could not add its rows", 1, true) then said = true end end
+local extra_at, limits_at = nil, nil
+for i, h in ipairs(helps) do if string.find(h, "^Known limits") then limits_at = i end end
+for i, b in ipairs(boxes) do if b == "gsa1_test_extra" then extra_at = i end end
+hook.Remove("GSA1ObjectsPageExtra", "a_test")
+hook.Remove("GSA1ObjectsPageExtra", "b_test")
+hook.GetTable = saved_gt
+check(okp and table.concat(ran, "") == "ab" and said and extra_at ~= nil and limits_at ~= nil,
+    "O.Page runs GSA1ObjectsPageExtra's listeners in their ids' order (%s), each on its own: one that fails is said on the "
+    .. "page, the next still adds its row; the page goes on to \"Known limits\" (%s)", table.concat(ran, ""),
+    okp and "ok" or tostring(perr))
+end
+
+-- 1.0.0-beta2 A (lane b2-o-gsa1; set 11.3, plan 3.4 / 3.6 / 9): the row classes through the module's mocked calls with
+-- feature "objects" 4 - SetAdd with the row's columns and opts, Kinds, the defaults and the jump panels' numbers, a
+-- rocket's type switch (a test-local class: the rocket's file is b2-o-state's), the hull, the third budget, the
+-- availability and the self-check lines, the pictures (cl_objview.lua with feature "preview" 3) -------------------------
+do
+local ROWT = {}
+for _, r in ipairs(O.ROWS) do if r.lib then ROWT[r.lib] = r end end
+-- the module: feature objects 4, a catalogue of 28 types (5 .. 24 available), SetAdd's / SetUpdate's opts recorded
+G.FEATURES.objects, G.FEATURES.preview = 4, 3
+G.OBJECTS.OTHER_WINDOW_MAX, G.OBJECTS.CATALOGUE = 256, 1
+local OPTS = {}
+local base_add, base_update = G.SetAdd, G.SetUpdate
+function G.SetAdd(t, pos, ang, p1, p2, p3, user, st, opts)
+    local id, e, c = base_add(t, pos, ang, p1, p2, p3, user, st)
+    if id then OPTS[id] = opts and { wx = opts.wx, wy = opts.wy, wz = opts.wz, kinds = opts.kinds } or false end
+    return id, e, c
+end
+function G.SetUpdate(id, pos, ang, p1, p2, p3, opts)
+    local ok, e, c = base_update(id, pos, ang, p1, p2, p3)
+    if ok then OPTS[id] = opts and { wx = opts.wx, wy = opts.wy, wz = opts.wz, kinds = opts.kinds } or false end
+    return ok, e, c
+end
+local CFG = {}
+local base_cfg = G.SetConfig
+function G.SetConfig(t) CFG[#CFG + 1] = t.other_window return base_cfg(t) end
+local unavail28 = {}
+function G.ObjectInfo()
+    local out = { count = 28 }
+    for t = 1, 28 do out[t] = { type = t, available = t <= 24 and not unavail28[t], range = 1600 } end
+    return out
+end
+-- a test-local rocket class in both realms (the shape of b2-o-state's file: the header only, gsa1_base makes its vars)
+for _, realm in ipairs({ "s", "c" }) do
+    local ENTT = { Type = "anim", Base = "gsa1_base", PrintName = "Rocket", Spawnable = true, Editable = true,
+                   GSA1Object = true, ScriptedEntityType = "gsa1_object", Category = "G-SA1" }
+    if realm == "s" then SCLASSES.gsa1_obj_rocket_h = ENTT else CCLASSES.gsa1_obj_rocket_h = ENTT end
+end
+MOD.gen = MOD.gen + 1                        -- a new generation: O.Availability runs again with the new module
+O.Sync()
+local sp = spawn_list.SpawnableEntities or {}
+for _, cls in ipairs(ROW_A) do sp[cls] = sp[cls] or { ScriptedEntityType = "gsa1_object", PrintName = cls } end
+-- the self-check line (r2 section 11), computed from the module's answers
+local line = O.CatalogueLine(G.ObjectInfo(), true)
+check(line == "objects: SET catalogue 1.0, 28 types (A's 9 available: springs, panels, volumes; B's 11 available: "
+    .. "checkpoints, switches, hazards, rockets), feature objects 4" and
+    string.find(O.CatalogueLine(G.ObjectInfo(), false), "not in this module", 1, true) ~= nil and O.catalogueLine ~= nil,
+    "the self-check line: \"%s\" (logged once a session: \"%s\")", line, tostring(O.catalogueLine))
+
+-- A1. a Dash Panel, a Spring and an Invisible Box placed: the row's defaults, one SetAdd each with the row's type and columns
+local a0 = n_of("SetAdd")
+local dash = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(100, 0, 0), HitNormal = Vector(0, 0, 1) }, "gsa1_obj_dash")
+local spr = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(200, 0, 0), HitNormal = Vector(0, 0, 1) }, "gsa1_obj_spring")
+local box = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(300, 0, 0), HitNormal = Vector(0, 0, 1) }, "gsa1_vol_cube")
+M.frame(1 / 60)
+M.frame(1 / 60)
+local function add_of(ent)
+    local idx = ent and ent:EntIndex()
+    for i = #MOD.calls, 1, -1 do
+        local c = MOD.calls[i]
+        if c[1] == "SetAdd" and c[7] == idx then return c end
+    end
+end
+local ad, as, ab = add_of(dash), add_of(spr), add_of(box)
+check(dash and dash:GetSpeed() == 14 and dash:GetDisableTime() == 60 and ad and ad[3] == 12 and ad[4] == 14 and ad[5] == 60
+    and ad[6] == 0 and OPTS[ad[2]] == false and as and as[3] == 9 and as[4] == 0 and as[5] == 0 and ab and ab[3] == 5 and
+    ab[4] == 6 and ab[5] == 6 and ab[6] == 6 and box.pos.z == 64 and n_of("SetAdd") == a0 + 3,
+    "a Dash Panel (Speed 14, Disable time 60: its row's defaults), a Spring and an Invisible Box (sizes 6, lifted 64 HU): one "
+    .. "SetAdd each with libsa1 type 12 / 9 / 5 and the row's columns (%s / %s / %s), no opts", ad and ad[4] or "?",
+    as and as[5] or "?", ab and ab[4] or "?")
+
+-- A2. Kinds (right-click > Characters, a SET file's kinds=): SetUpdate with opts.kinds; all again: opts gone
+spr:SetKinds(bit.bor(1, 8))
+M.frame(1 / 60)
+local k1 = OPTS[as and as[2] or 0]
+spr:SetKinds(0)
+M.frame(1 / 60)
+local k2 = OPTS[as and as[2] or 0]
+check(type(k1) == "table" and k1.kinds == 9 and k1.wx == nil and k2 == false,
+    "Kinds 9 (Sonic and Knuckles) on a Spring: SetUpdate's opts {kinds = 9}; Kinds 0 (every character): SetUpdate without opts")
+
+-- A3. Jump Panels take the next free number (0, 1, 2); a removed one's number is taken again
+local jp = {}
+for i = 1, 3 do
+    jp[i] = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(400 + 50 * i, 0, 0), HitNormal = Vector(0, 0, 1) },
+        "gsa1_obj_jump_panel")
+end
+local n1, n2, n3 = jp[1]:GetPanelNumber(), jp[2]:GetPanelNumber(), jp[3]:GetPanelNumber()
+jp[2]:Remove()
+local j4 = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(600, 0, 0), HitNormal = Vector(0, 0, 1) }, "gsa1_obj_jump_panel")
+M.frame(1 / 60)
+local aj = add_of(jp[1])
+check(n1 == 0 and n2 == 1 and n3 == 2 and j4:GetPanelNumber() == 1 and aj and aj[3] == 13 and aj[4] == 0,
+    "Jump Panels numbered 0, 1, 2 as placed; the removed 1's number goes to the next (%s); SetAdd(13, panel number 0)",
+    tostring(j4:GetPanelNumber()))
+
+-- A4. a rocket (row 21): its relative target in the columns; Armed + Switch ID: the old object out, Rocket HS (23) in with
+-- opts.wx; a move keeps the relative target (the module adds the position)
+local rk = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(700, 0, 0), HitNormal = Vector(0, 0, 1) }, "gsa1_obj_rocket_h")
+M.frame(1 / 60)
+local ar = add_of(rk)
+local rm0 = n_of("SetRemove")
+rk:SetSwitchId(7)
+rk:SetArmed(true)
+M.frame(1 / 60)
+local ar2 = add_of(rk)
+check(ar and ar[3] == 21 and ar[4] == 0 and ar[5] == 512 and ar[6] == 0 and OPTS[ar[2]] == false and ar2 and ar2[3] == 23
+    and ar2[2] ~= ar[2] and type(OPTS[ar2[2]]) == "table" and OPTS[ar2[2]].wx == 7 and n_of("SetRemove") >= rm0 + 1,
+    "a Rocket: SetAdd(21, target 0, 512, 0 relative); Armed with Switch ID 7: the old object removed and SetAdd(23) with "
+    .. "opts {wx = 7} (%s)", ar2 and tostring(ar2[3]) or "?")
+
+-- A5. the hull of a row class follows its values (the Invisible Box: (size + 10) x 4 HU each way)
+local h1 = box.cbounds and box.cbounds[2].y
+box:SetSizeX(22)
+M.T = M.T + 0.2
+run_s("Think")
+local h2 = box.cbounds and box.cbounds[2].y
+check(h1 == 64 and h2 == 128 and box.solid == SOLID_OBB and box.group == COLLISION_GROUP_WORLD,
+    "the Invisible Box's pick hull: half width %s HU at size 6, %s at size 22 (SOLID_OBB, COLLISION_GROUP_WORLD as every "
+    .. "object)", tostring(h1), tostring(h2))
+
+-- A6. the third budget: SetConfig carries other_window (gsa1_set_other_window, 64 by default)
+RunConsoleCommand("gsa1_set_other_window", "100")
+M.frame(1 / 60)
+check(CFG[#CFG] == 100 and GSA1.CONVARS.gsa1_set_other_window ~= nil, "SetConfig's other_window follows "
+    .. "gsa1_set_other_window (%s)", tostring(CFG[#CFG]))
+RunConsoleCommand("gsa1_set_other_window", "64")
+
+-- A7. availability: a type libsa1 does not run (unavailable) leaves the spawn menu, its class's others stay; a module
+-- without the catalogue (feature objects 3) offers none of the row classes
+unavail28[12] = true
+O.unavailable = {}
+O.Availability()
+local gone12, kept9 = sp.gsa1_obj_dash == nil, sp.gsa1_obj_spring ~= nil
+G.FEATURES.objects = 3
+O.unavailable = {}
+for _, cls in ipairs(ROW_A) do sp[cls] = sp[cls] or { ScriptedEntityType = "gsa1_object", PrintName = cls } end
+O.Availability()
+local none = true
+for _, cls in ipairs(ROW_A) do if sp[cls] then none = false end end
+check(gone12 and kept9 and none and sp.gsa1_obj_ring ~= nil,
+    "an unavailable type (12) leaves the spawn menu, the Spring stays; with feature objects 3 none of the nine row classes "
+    .. "is offered (the rings and boxes are)")
+G.FEATURES.objects = 4
+unavail28[12] = nil
+O.unavailable = {}
+O.Availability()
+
+-- A8. the "ready" line at the game's first SPAWNED of a row class in this client's world
+GSA1.Char = GSA1.Char or { id = 77, title = "Sonic", kind = 0, state = { step = 10 } }
+local C = GSA1.Char
+local logged = {}
+local saved_log = GSA1.Log
+GSA1.Log = function(cat, fmt, ...) logged[#logged + 1] = string.format(fmt, ...) if saved_log then saved_log(cat, fmt, ...) end end
+O.readySaid.gsa1_obj_dash = nil
+MOD.events = { { kind = 1, character = C.id, id = ad and ad[2] or 0, user = dash:EntIndex(), index = 0, type = 12, step = 10 },
+               { kind = 1, character = C.id, id = ad and ad[2] or 0, user = dash:EntIndex(), index = 0, type = 12, step = 11 } }
+O.PollEvents(C)
+GSA1.Log = saved_log
+local ready = 0
+for _, l in ipairs(logged) do
+    if l == "gsa1_obj_dash ready (row 12, libsa1 type 12)" then ready = ready + 1 end
+end
+check(ready == 1, "the first SPAWNED of a Dash Panel in this client's world: \"gsa1_obj_dash ready (row 12, libsa1 type 12)\" "
+    .. "once (%d)", ready)
+if C.id == 77 then GSA1.Char = nil end
+
+-- A9. the pictures (cl_objview.lua with feature "preview" 3): a Spring's copy with its columns, a Spikes copy with its
+-- orientation word, never a copy of an invisible volume
+local PADD = {}
+G.PreviewTypes = function()
+    local out = {}
+    for t = 1, 24 do out[t] = { type = t, available = t < 5 or t > 8, rotation = 1, settle = 0 } end
+    return out
+end
+G.PreviewAdd = function(d)
+    PADD[#PADD + 1] = { type = d.type, p1 = d.params[1], p2 = d.params[2], p3 = d.params[3], wx = d.wx, wy = d.wy }
+    return #PADD
+end
+G.PreviewRender = function(id) return 0, 0, 1, false end
+G.PreviewBatches = function(id, out) out.count = 0 return 0, out end
+G.PreviewPrepareView = function() return true end
+G.PreviewTick = function() return true end
+G.PreviewRemove = function() return true end
+G.PreviewClear = function() return 0 end
+G.PreviewInfo = function() return nil end
+G.PreviewRingPlaces = function() return nil end
+local okv, verr = pcall(function()
+    local fn = assert(host_load(host_read(M.root .. "/gsa1/feat/cl_objview.lua"), "cl_objview.lua"))
+    fn()
+end)
+local V = GSA1.ObjView
+-- a test-local Spikes class (b2-o-state's file)
+CCLASSES.gsa1_obj_spikes = { Type = "anim", Base = "gsa1_base", PrintName = "Spikes", Spawnable = true, GSA1Object = true }
+SCLASSES.gsa1_obj_spikes = { Type = "anim", Base = "gsa1_base", PrintName = "Spikes", Spawnable = true, GSA1Object = true }
+local sk = SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(800, 0, 0), HitNormal = Vector(0, 0, 1) }, "gsa1_obj_spikes")
+if sk then sk:SetOrientation(0x4000) end
+spr:SetAddYSpeed(5)
+M.frame(1 / 60)
+local saved_char = GSA1.Char
+GSA1.Char = nil
+for _ = 1, 3 do
+    if V and V.Think then pcall(V.Think) end
+end
+GSA1.Char = saved_char
+local spring_pic, spike_pic, vol_pic = nil, nil, false
+for _, a in ipairs(PADD) do
+    if a.type == 9 then spring_pic = a end
+    if a.type == 18 then spike_pic = a end
+    if a.type >= 5 and a.type <= 8 then vol_pic = true end
+end
+check(okv and V and V.RowPictured and V.RowPictured(9) and not V.RowPictured(30) and spring_pic and spring_pic.p2 == 5 and
+    spike_pic and spike_pic.wx == 0x4000 and spike_pic.p1 == 1 and not vol_pic,
+    "pictures (feature preview 3): a Spring's copy with Add Y speed 5 (%s), the Spikes' copy with its orientation word "
+    .. "0x4000 (%s), no copy of an invisible volume %s", spring_pic and tostring(spring_pic.p2) or "none",
+    spike_pic and string.format("0x%X", spike_pic.wx or 0) or "none", okv and "" or tostring(verr))
+for _, e in ipairs({ dash, spr, box, jp[1], jp[3], j4, rk, sk }) do
+    if e and e.Remove and not e.removed then e:Remove() end
+end
+M.frame(1 / 60)
+G.SetAdd, G.SetUpdate, G.SetConfig = base_add, base_update, base_cfg
+G.FEATURES.objects, G.FEATURES.preview = 3, nil
+end
+
+-- 1.0.0-beta2 B (lane b2-o-gsa1; plan 3.4, set 3.5): B's rows through the module's mocked calls with feature "objects" 4 (the
+-- classes are b2-o-state's files: test-local headers here, gsa1_base makes their NetworkVars from O.CLASS_VARS) - each type's
+-- columns and raw words in SetAdd; the switch report through gsa1_obj_ev (accepted at the switch, refused far from it or for
+-- another object, the hook GSA1ObjectSwitch); a checkpoint's own events never sent as a box's -----------------------------
+do
+G.FEATURES.objects = 4
+local OPTS = {}
+local base_add = G.SetAdd
+function G.SetAdd(t, pos, ang, p1, p2, p3, user, st, opts)
+    local id, e, c = base_add(t, pos, ang, p1, p2, p3, user, st)
+    if id then OPTS[id] = opts and { wx = opts.wx, wy = opts.wy, wz = opts.wz, kinds = opts.kinds } or false end
+    return id, e, c
+end
+function G.ObjectInfo()
+    local out = { count = 28 }
+    for t = 1, 28 do out[t] = { type = t, available = t <= 24, range = 1600 } end
+    return out
+end
+for _, cls in ipairs(ROW_B) do
+    if not SCLASSES[cls] then
+        SCLASSES[cls] = { Type = "anim", Base = "gsa1_base", PrintName = cls, Spawnable = true, GSA1Object = true }
+        CCLASSES[cls] = { Type = "anim", Base = "gsa1_base", PrintName = cls, Spawnable = true, GSA1Object = true }
+    end
+end
+O.unavailable = {}
+O.Availability()
+local function place(cls, x)
+    return SO.ServerSpawn(P1, { Hit = true, HitPos = Vector(x, 500, 0), HitNormal = Vector(0, 0, 1) }, cls)
+end
+local function add_of(ent)
+    local idx = ent and ent:EntIndex()
+    for i = #MOD.calls, 1, -1 do
+        local c = MOD.calls[i]
+        if c[1] == "SetAdd" and c[7] == idx then return c end
+    end
+end
+local cp = place("gsa1_obj_checkpoint", 0)
+local sw = place("gsa1_obj_switch", 100)
+local lr = place("gsa1_obj_switch_rings", 200)
+local lv = place("gsa1_obj_switch_rings_v", 300)
+local ib = place("gsa1_obj_ironball", 400)
+local fb = place("gsa1_obj_ironball_moving", 500)
+local rv = place("gsa1_obj_rocket_v", 600)
+sw:SetKind(2)
+sw:SetSwitchId(5)
+sw:SetTimer(120)
+lr:SetSwitchId(5)
+ib:SetSpinSpeed(0x700)
+fb:SetGroundMove(1)
+rv:SetSwitchId(9)
+rv:SetArmed(true)
+M.frame(1 / 60)
+M.frame(1 / 60)
+local a = {}
+for k, e in pairs({ cp = cp, sw = sw, lr = lr, lv = lv, ib = ib, fb = fb, rv = rv }) do a[k] = add_of(e) end
+local function o(k) return a[k] and OPTS[a[k][2]] end
+local ok = a.cp and a.cp[3] == 14 and o("cp") == false and
+    a.sw and a.sw[3] == 15 and a.sw[4] == 2 and a.sw[5] == 5 and a.sw[6] == 120 and o("sw") == false and
+    a.lr and a.lr[3] == 16 and a.lr[4] == 40 and type(o("lr")) == "table" and o("lr").wx == 5 and o("lr").wy == nil and
+    a.lv and a.lv[3] == 17 and o("lv").wx == 0 and a.ib and a.ib[3] == 19 and a.ib[4] == 20 and o("ib").wy == 0x700 and
+    o("ib").wx == nil and a.fb and a.fb[3] == 20 and o("fb").wz == 1 and a.rv and a.rv[3] == 24 and a.rv[6] == 512 and
+    o("rv").wx == 9
+check(ok, "B's rows in SetAdd: Checkpoint 14 (no columns, no opts), Switch 15 (kind 2, id 5, timer 120), Switch Ring Line 16 "
+    .. "(X length 40, opts {wx = 5}), Vertical 17 ({wx = 0}), Iron Ball 19 (arm 20, {wy = 0x700}), Moving Iron Ball 20 "
+    .. "({wz = 1}), an armed Vertical Rocket 24 (target 512 up, {wx = 9})%s", ok and "" or
+    (" (got " .. table.concat({ tostring(a.sw and a.sw[3]), tostring(a.lr and a.lr[3]), tostring(a.ib and a.ib[3]),
+        tostring(a.rv and a.rv[3]) }, " ") .. ")"))
+
+-- the switch report (gsa1_obj_ev, kind 5): a press at the switch accepted and handed to the hook; 400 HU away refused (its
+-- state sent back); a TOGGLE about a checkpoint refused
+local got = {}
+S.hook.Add("GSA1ObjectSwitch", "test", function(ply, ent, on, e) got[#got + 1] = { ply, ent, on } end)
+P1.GSA1Active, P1.GSA1Kind = true, 0
+local C = { id = 41, title = "Sonic", kind = 0, state = { step = 100 } }
+local sent0 = #sent_c
+P1.GSA1Hist = { { t = M.T - 0.2, x = 100, y = 500, z = 0 }, { t = M.T, x = 100, y = 500, z = 0 } }
+local s1 = O.SendSwitch(C, CENTS[sw:EntIndex()], true, Vector(100, 510, 0), 0.05)
+P1.GSA1Hist = { { t = M.T - 0.2, x = 500, y = 500, z = 0 }, { t = M.T, x = 500, y = 500, z = 0 } }
+local st0 = count_s("gsa1_obj_st")
+local s2 = O.SendSwitch(C, CENTS[sw:EntIndex()], false, Vector(500, 500, 0), 0.05)
+local refused_far = count_s("gsa1_obj_st") == st0 + 1
+local s3 = O.SendSwitch(C, CENTS[cp:EntIndex()], true, Vector(0, 500, 0), 0.05)
+local m = last_c("gsa1_obj_ev")
+S.hook.Remove("GSA1ObjectSwitch", "test")
+check(s1 and s2 and not s3 and #got == 1 and got[1][2] == sw and got[1][3] == true and refused_far and
+    #sent_c == sent0 + 2 and m and m.vals[3] == 5,
+    "the switch report: pressed at the switch -> GSA1ObjectSwitch(ply, the switch, on) once; 400 HU from it refused (its state "
+    .. "sent back); a checkpoint is not reported as a switch (O.SendSwitch false); the message's kind 5 (TOGGLE)")
+
+-- a checkpoint's events (its BROKEN is its USED, lit for this character: the host state's) are never sent as a box's
+local before = count_c("gsa1_obj_ev")
+local sent_cp = O.SendEvent(C, { kind = 7, character = 41, id = a.cp and a.cp[2] or 0, user = cp:EntIndex(), index = 0,
+    type = 14, step = 100, bits = 0 })
+check(sent_cp == false and count_c("gsa1_obj_ev") == before, "a checkpoint's BROKEN (lit) event of this client's world is not "
+    .. "sent to gsa1_obj_ev (the host state keeps it per character)")
+P1.GSA1Active, P1.GSA1Kind, P1.GSA1Hist = nil, nil, nil
+for _, e in ipairs({ cp, sw, lr, lv, ib, fb, rv }) do
+    if e and not e.removed then e:Remove() end
+end
+M.frame(1 / 60)
+G.SetAdd = base_add
+G.FEATURES.objects = 3
+end
+
 M.player.active = nil
 check(#M.reported == 0, "no Lua error (%s)", M.reported[1] or "none")
 return done()

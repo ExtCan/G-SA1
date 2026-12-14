@@ -53,6 +53,16 @@
 --     of one not loaded yet waits up to 1.5 s (W.EvWait; "loading the cutscene animation..." after 0.2 s), never on the game
 --     thread. gsa1_wheel_ev (offer them), gsa1_wheel_ev_lift (lying poses lifted onto the floor: libsa1's character option
 --     10 through gsa1.SetCharOption, render only).
+--   * 1.0.0-beta2 (sadc docs/research/gsa1_100_b2.md M-5; gsa1_100_photo.md 4.4, 6.8): the seams photo mode's cast fills -
+--     GSA1.WheelTarget() (whose wheel TAB opens and plays on: your own character by default; the cast answers the member you
+--     control), the slot body "file" (an animation file of the character's folder, W.FileBody: feat/cl_anims.lua reads and
+--     plays them) and the page's hooks GSA1WheelPageExtra(panel, E) / GSA1WheelPageRefresh(E) (its "Animation files" list).
+--   * 1.0.0-beta2 (sadc docs/research/emotes_ev.md 16.3.5-16.3.7 with RY.7; the owner's answer 11): the cutscenes' lines. When
+--     the page opens on a character, its cutscenes' subtitle lines are read from your disc in the background (the module's
+--     own loader thread, feature "emote" 5); the Cutscene list shows the start of each cutscene's first line, a label under
+--     it the whole line, the Line column the line said beside each animation and its tooltip the whole line with how it
+--     sits ("said next"), W.BuildPicker the same. gsa1_wheel_ev_lines: Off / English / French / Spanish / German. The lines
+--     stay in W.evLines (memory, cleared at the map's end): never in a file, the log, the clipboard, a picture or a message.
 GSA1 = GSA1 or {}
 local W = GSA1.Wheel
 if not W then error("gsa1/feat/sh_wheel.lua did not load: the emote wheel needs it") end
@@ -101,6 +111,9 @@ local cv = {
         .. "list hides them, a slot holding one plays nothing and no cutscene file is read)", 0, 1),
     ev_lift = GSA1.ConVar("gsa1_wheel_ev_lift", 1, "Lift cutscene poses onto the floor: lying and kneeling poses are drawn "
         .. "on the floor, not up to about 2 units in it (drawing only; 0 = where the game puts them)", 0, 1),
+    -- 1.0.0-beta2 (emotes_ev.md 16.5)
+    ev_lines = GSA1.ConVar("gsa1_wheel_ev_lines", 1, "Cutscene dialogue in the Emote wheel page's lists: 0 off (no line is "
+        .. "read), 1 English, 2 French, 3 Spanish, 4 German (read from your disc, kept in memory only)", 0, 4),
 }
 W.cv = cv
 
@@ -109,7 +122,7 @@ local function log(fmt, ...)
 end
 
 -- the module ------------------------------------------------------------------------------------------------------------------
-local have_cache, have_at, speed_cache, ev_cache = false, -1e9, false, false
+local have_cache, have_at, speed_cache, ev_cache, lines_cache = false, -1e9, false, false, false
 local function have()
     local now = SysTime()
     if now - have_at > 2 then
@@ -119,6 +132,8 @@ local function have()
         speed_cache = (GSA1.HasFeature and GSA1.HasFeature(W.SPEED_NEEDS.feature, W.SPEED_NEEDS.version)) and true or false
         -- round 100-EV: the cutscene animations (feature "emote" 4)
         ev_cache = (GSA1.HasFeature and GSA1.HasFeature(W.EV_NEEDS.feature, W.EV_NEEDS.version)) and true or false
+        -- 1.0.0-beta2: the cutscenes' lines (feature "emote" 5)
+        lines_cache = (GSA1.HasFeature and GSA1.HasFeature(W.LINES_NEEDS.feature, W.LINES_NEEDS.version)) and true or false
     end
     return have_cache
 end
@@ -129,6 +144,17 @@ function W.EvSupported()
 end
 function W.EvOffered()
     return cv.ev:GetBool() and W.EvSupported()
+end
+-- 1.0.0-beta2: the module reads the cutscenes' lines (feature "emote" 5); gsa1_wheel_ev_lines picks the language (0 off)
+function W.LinesSupported()
+    have()
+    return lines_cache and gsa1 ~= nil and gsa1.EmoteLinesLoad ~= nil and gsa1.EmoteLines ~= nil and gsa1.EmoteLine ~= nil
+end
+function W.LinesLanguage()
+    return math.Clamp(cv.ev_lines:GetInt(), 0, 4)
+end
+function W.LinesOn()
+    return W.LinesLanguage() > 0 and W.LinesSupported() and W.EvOffered()
 end
 W.Have = have
 function W.ResetHave() have_at = -1e9 end
@@ -157,6 +183,7 @@ function W.ListOf(entry)
     local ok, list = pcall(gsa1.EmoteList, kind, form)
     if not ok or type(list) ~= "table" then return nil end
     W.Index(list)
+    list.gsa1Entry = list.gsa1Entry or entry          -- (1.0.0-beta2: whose list, for a file slot's folder: W.FileEntry)
     W.lists[entry] = list
     return list
 end
@@ -220,7 +247,8 @@ local function pad_raw()
 end
 -- a panel, a menu, the chat: the reason, else nil
 function W.Busy()
-    if GSA1.InputBlocked and GSA1.InputBlocked() then return "a panel has the input" end
+    -- 1.0.0-beta2 (photo 4.4; lane b2-cast): photo mode holds the input, but TAB opens the wheel of a cast member you drive (feat/cl_cast.lua GSA1.WheelTargetFree)
+    if GSA1.InputBlocked and GSA1.InputBlocked() and not (GSA1.WheelTargetFree and GSA1.WheelTargetFree()) then return "a panel has the input" end
     if vgui.CursorVisible() then return "a menu opened" end
     if gui.IsGameUIVisible() then return "the game menu opened" end
     local ply = LocalPlayer()
@@ -294,9 +322,50 @@ W.Toast = toast
 
 W.ON_PLAYED = W.ON_PLAYED or {}     -- 0.9.9: function(C, page, slot) after the player's body emote started; page 0: a catalogue row or gsa1_emote, not a slot
 
+-- 1.0.0-beta2 (sadc docs/research/gsa1_100_b2.md M-5, gsa1_100_photo.md 4.4): whose wheel TAB opens, and who plays what it
+-- chooses. GSA1.WheelTarget() answers that character (a table like GSA1.Char: id, name, kind, def, title) or nil (nobody: the
+-- wheel stays shut). By default your own character; photo mode's cast replaces it to answer the member you control, calling
+-- the function it replaced for everyone else. An error in it counts as the default, said once in the log.
+W.DefaultTarget = W.DefaultTarget or function() return GSA1.Char end
+if type(GSA1.WheelTarget) ~= "function" then GSA1.WheelTarget = W.DefaultTarget end
+function W.Target()
+    local f = GSA1.WheelTarget
+    if type(f) ~= "function" then return GSA1.Char end
+    local ok, C = pcall(f)
+    if ok then return C end
+    if not W.targetErr then
+        W.targetErr = true
+        log("error in GSA1.WheelTarget (your own character is used): %s", tostring(C))
+    end
+    return GSA1.Char
+end
+
+-- 1.0.0-beta2 (emotes_ev.md 16.2.3; the owner's answer 10): an entry of wheelIfListed (Dr. Eggman, Tikal) has a wheel when the
+-- module lists its animations (feat/sh_wheel.lua W.HasWheelDef asks this); a character's own def decides (a stand-in with
+-- nowheel and no wheelIfListed: no wheel)
+function W.IsListed(entry)
+    local l = W.ListOf(entry)
+    return l ~= nil and (tonumber(l.n) or #l) > 0
+end
+function W.CharHasWheel(C, entry)
+    if not C then return false end
+    entry = entry or C.name
+    if C.def then return W.HasWheelDef(C.def, entry) end
+    return W.HasWheel(entry)
+end
+
 function W.Open(C, how)
-    if C.def and C.def.nowheel then toast("%s has no emotes", C.title or "This character") return end
-    W.open, W.char, W.entry = true, C, C.name or (GSA1.CharacterByKind and GSA1.CharacterByKind(C.kind) or {}).name or "sonic"
+    local entry0 = C.name or (GSA1.CharacterByKind and GSA1.CharacterByKind(C.kind) or {}).name or "sonic"
+    if not W.CharHasWheel(C, entry0) then
+        toast("%s has no emotes", C.title or "This character")
+        local why = W.NoWheelText(entry0)
+        if why and not W.noWheelSaid then
+            W.noWheelSaid = true
+            log("%s", why)          -- (1.0.0-beta2: once a session; the page's status says it too)
+        end
+        return
+    end
+    W.open, W.char, W.entry = true, C, entry0
     W.page, W.sel, W.cx, W.cy = 1, 0, 0, 0
     W.openAt, W.how, W.lastInput, W.stickAt = SysTime(), how, nil, nil
     W.wheel = W.WheelOf(W.entry)
@@ -344,19 +413,63 @@ function W.TurnPage(dir, how)
     end
 end
 
--- what a slot's body plays now (its catalogue entry), or nil, the reason
-local function slot_entry(slot, list)
+-- 1.0.0-beta2 (sadc docs/research/gsa1_100_b2.md M-5; gsa1_100_photo.md 6.8 with RX.13): THE ANIMATION FILES' ENTRY POINT.
+-- A slot { body = "file", name = "<the file's name>" } holds an animation file of its character's folder
+-- garrysmod/data/gsa1/anims/<W.AnimFolder(entry)>/. The wheel keeps it in its file as written, shows it and plays it through
+-- W.FileBody, which the feature that reads the files fills (photo mode's cast, feat/cl_anims.lua):
+--   W.FileBody = {
+--     Resolve = function(entry, name, folder) -> e | nil, why     e: the file as a catalogue-like entry { name, frames,
+--         play = "once" | "loop" | "hold", ... } (the wheel sets file = true, key = "file"); nil: not there ("missing:
+--         <name>") or why in plain words. Called from the HUD and the page every frame: it reads no file itself.
+--     Play = function(C, e, flags, rate, how) -> true | nil, reason, code      play it on character C with the wheel's
+--         gsa1.EMOTE flags and rate (the slot's x gsa1_wheel_speed); how = { slot, page, s, entry, why }; gsa1.Emote's answers.
+--   }
+-- Without W.FileBody a file slot is kept and shows "missing: <name>". Followers (feat/cl_follower.lua) call gsa1.Emote with
+-- the entry's key themselves, so a file slot is a plain skip for them: the gate "file" below says why.
+function W.FileEntry(entry, name)
+    local shown = (type(name) == "string" and name ~= "") and name or "(no file name)"
+    local FB = W.FileBody
+    if not (type(FB) == "table" and type(FB.Resolve) == "function") then return nil, "missing: " .. shown end
+    local ok, e, why = pcall(FB.Resolve, entry, name, entry and W.AnimFolder(entry) or nil)
+    if not ok then
+        if not W.fileErr then
+            W.fileErr = true
+            log("error in the animation files' W.FileBody.Resolve: %s", tostring(e))
+        end
+        return nil, "missing: " .. shown
+    end
+    if type(e) ~= "table" then return nil, why ~= nil and tostring(why) or ("missing: " .. shown) end
+    e.file, e.key = true, "file"
+    if e.name == nil or e.name == "" then e.name = name end
+    e.play = e.play or "once"
+    return e
+end
+
+-- what a slot's body plays now (its catalogue entry), or nil, the reason (entry: whose wheel; default the list's own)
+local function slot_entry(slot, list, entry)
     if not slot or not slot.body then return nil, "empty" end
     if slot.body == "stop" then return nil, "stop" end
+    if slot.body == "file" then return W.FileEntry(entry or (list and list.gsa1Entry), slot.name) end
     local e, how = W.Resolve(list, slot.body, slot.name)
     if not e then return nil, how == "no list" and "the catalogue is not loaded" or ("missing: " .. tostring(slot.name or slot.body)) end
     return e
 end
 W.SlotEntry = slot_entry
+-- (1.0.0-beta2) the gate "file": a file plays on the wheel's own character (yours, or the cast member you control) through
+-- W.FileBody.Play; feat/cl_follower.lua's followers call gsa1.Emote with the entry's key, which a file has none of: a skip
+-- with this reason, never a module call with the key "file"
+W.PLAY_GATES = W.PLAY_GATES or {}
+for i = #W.PLAY_GATES, 1, -1 do
+    if W.PLAY_GATES[i].name == "file" then table.remove(W.PLAY_GATES, i) end
+end
+W.PLAY_GATES[#W.PLAY_GATES + 1] = { name = "file", gate = function(C, e)
+    if e and e.file and C ~= GSA1.Char and C ~= W.Target() then return "followers do not play animation files yet" end
+    return nil
+end }
 
 -- a slot's body animation on character C (entry: whose wheel; default the open wheel's): true when libsa1 took it
 function W.PlayBody(C, slot, page, s, how, face, entry)
-    if C.def and C.def.nowheel then return false end
+    if not W.CharHasWheel(C, C.name) then return false end       -- (1.0.0-beta2: wheelIfListed, W.CharHasWheel)
     if not slot or not slot.body then return false end
     entry = entry or W.entry or C.name
     local title = C.title or W.Title(entry)
@@ -366,7 +479,7 @@ function W.PlayBody(C, slot, page, s, how, face, entry)
         toast("> stop%s", face and (" + " .. face) or "")
         return ok and true or false
     end
-    local e, why = slot_entry(slot, W.ListOf(entry))
+    local e, why = slot_entry(slot, W.ListOf(entry), entry)
     if not e then
         toast("%s", why)
         log("refused page %d slot %d: %s", page or 0, s or 0, why)
@@ -386,7 +499,8 @@ function W.PlayBody(C, slot, page, s, how, face, entry)
     -- the one G-SA1 started last, still playing or holding its pose: back to standing (review R.18: EmoteState's row
     -- follows the chain; 0.9.4b: a held pose blends into the stand)
     local pl = W.playing
-    if pl and pl.id == C.id and pl.key == e.key then
+    local pkey = e.file and ("file:" .. tostring(e.name)) or e.key       -- (1.0.0-beta2: a file by its name)
+    if pl and pl.id == C.id and pl.key == pkey then
         local st = gsa1.EmoteState(C.id)
         if st == emote_const("STATE_PLAYING", 1) or st == emote_const("STATE_ENDING", 2) or
             st == emote_const("STATE_HOLDING", 3) then
@@ -420,23 +534,38 @@ function W.PlayBody(C, slot, page, s, how, face, entry)
     local rate = W.PlayRate(slot, cv.speed:GetFloat())
     local rated = W.SpeedSupported()
     local ok, reason, code
-    if rated then
+    if e.file then
+        -- 1.0.0-beta2: an animation file through its entry point (W.FileBody.Play); without one it does not play
+        local FB = W.FileBody
+        if type(FB) == "table" and type(FB.Play) == "function" then
+            local pok, a, b, c = pcall(FB.Play, C, e, flags, rated and rate or 1,
+                { slot = slot, page = page, s = s, entry = entry, why = how })
+            if pok then ok, reason, code = a, b, c else ok, reason, code = nil, tostring(a), "error" end
+        else
+            ok, reason, code = nil, "animation files cannot play here", "unsupported"
+        end
+    elseif rated then
         ok, reason, code = gsa1.Emote(C.id, e.key, flags, rate)
     else
         ok, reason, code = gsa1.Emote(C.id, e.key, flags)
     end
     if ok then
-        W.playing = { id = C.id, key = e.key, name = e.name, hold = hold ~= 0, rate = rated and rate or 1 }
+        W.playing = { id = C.id, key = pkey, name = e.name, hold = hold ~= 0, rate = rated and rate or 1 }
+        W.PaceBegin(C, e, entry, rated and rate or 1)     -- (1.0.0-beta2: Dr. Eggman's and Tikal's pace, the self-check)
         W.last = { page = page, slot = s }
         W.stats.played = W.stats.played + 1
-        for _, h in ipairs(W.ON_PLAYED) do pcall(h, C, page, s) end
+        -- (1.0.0-beta2: only your own character's plays reach the followers; the wheel's target may be another one)
+        if C == GSA1.Char then
+            for _, h in ipairs(W.ON_PLAYED) do pcall(h, C, page, s) end
+        end
         local at = ""
         if rate ~= 1 then
             at = rated and (", at " .. W.SpeedText(rate)) or string.format(", at the game's rate (%s needs G-SA1 module %s)",
                 W.SpeedText(rate), W.SPEED_NEEDS.module)
         end
         log("played %s (#%s) from page %d slot %d of %s's wheel (%s)%s%s", e.name ~= "" and e.name or e.key,
-            e.source == 1 and ("extra " .. tostring(e.index)) or tostring(e.index), page or 0, s or 0, W.Title(entry), how,
+            e.file and "file" or (e.source == 1 and ("extra " .. tostring(e.index)) or tostring(e.index)),
+            page or 0, s or 0, W.Title(entry), how,
             slot.loop and ", looped" or (hold ~= 0 and ", holds its last pose" or ""), at)
         toast("> %s%s%s%s", e.name ~= "" and e.name or e.key, (rated and rate ~= 1) and (" at " .. W.SpeedText(rate)) or "",
             face and (" + " .. face) or "",
@@ -479,8 +608,9 @@ end
 function W.EvThink(now)
     local w = W.evWait
     if w then
-        local C = GSA1.Char
-        if not C or C.id ~= w.id or not (gsa1 and gsa1.EmoteEventReady) then
+        -- (1.0.0-beta2: the character it waits for is yours or the wheel's target, GSA1.WheelTarget)
+        local C = w.C
+        if not C or C.id ~= w.id or (C ~= GSA1.Char and C ~= W.Target()) or not (gsa1 and gsa1.EmoteEventReady) then
             W.evWait = nil
         else
             local ok, r, msg = pcall(gsa1.EmoteEventReady, w.kind, w.e.index)
@@ -558,6 +688,169 @@ if cvars and cvars.AddChangeCallback then
     end, "gsa1_wheel_ev")
 end
 
+-- the cutscenes' lines (1.0.0-beta2; emotes_ev.md 16.3.5-16.3.6) -------------------------------------------------------------
+-- W.evLines[ev] = { state = "pending" | "read" | "none" | a code, n = its lines a language, why, text = { [language] = { [i] =
+-- { full, short } } } }: memory only, cleared at the map's end. W.linesRead = the reading of the page's character:
+-- { entry, events, state (= the per-cutscene states, W.LinesCount's shape), at, done, logged = { [language] = true } }.
+-- The loads run on the module's loader thread; this side only asks (gsa1.EmoteLines: no disc access) at 4 Hz.
+W.evLines = W.evLines or {}
+W.pickers = W.pickers or setmetatable({}, { __mode = "k" })
+function W.LinesRead(entry)
+    if not (entry and W.LinesOn()) then return 0 end
+    local list = W.ListOf(entry)
+    if not list then return 0 end
+    local R = W.linesRead
+    if not (R and R.entry == entry) then
+        R = { entry = entry, events = {}, state = {}, at = SysTime(), logged = {} }
+        W.linesRead = R
+    end
+    local asked = 0
+    R.events = {}
+    for _, cs in ipairs(W.EvCutscenes(list)) do
+        local ev = cs.event
+        R.events[#R.events + 1] = ev
+        local L = W.evLines[ev]
+        if not L then
+            L = { text = {} }
+            W.evLines[ev] = L
+        end
+        if L.state == nil then
+            local ok, r, msg, code = pcall(gsa1.EmoteLinesLoad, ev)
+            if ok and r == true then
+                L.state = "pending"
+                asked = asked + 1
+            elseif ok and code == "not_found" then
+                L.state = "none"
+            else
+                L.state, L.why = ok and tostring(code or "error") or "error", ok and msg or r
+            end
+        end
+        R.state[ev] = L.state
+    end
+    R.done = false
+    R.next = 0
+    return asked
+end
+-- every frame (a Think hook): the cutscenes still loading asked again at 4 Hz; when none is left, the self-check line once a
+-- language and the page's lists made again
+function W.LinesThink(now)
+    local R = W.linesRead
+    if not R or (R.done and R.lang == W.LinesLanguage()) or now < (R.next or 0) then return end
+    R.next = now + 0.25
+    if not (gsa1 and gsa1.EmoteLines) then return end
+    local pending = 0
+    for _, ev in ipairs(R.events) do
+        local L = W.evLines[ev]
+        if L and L.state == "pending" then
+            local ok, n, msg, code = pcall(gsa1.EmoteLines, ev)
+            if ok and type(n) == "number" then
+                L.state, L.n = "read", n
+            elseif ok and code == "not_loaded" then
+                pending = pending + 1
+            elseif ok and code == "not_found" then
+                L.state = "none"
+            else
+                L.state, L.why = ok and tostring(code or "error") or "error", ok and msg or n
+            end
+        end
+        if L then R.state[ev] = L.state end
+    end
+    if pending == 0 then
+        R.done, R.lang = true, W.LinesLanguage()
+        W.LinesDone(R)
+    end
+end
+-- the reading ended (or the language changed): the self-check line once a (character, language), the lists made again
+function W.LinesDone(R)
+    local lang = W.LinesLanguage()
+    if lang > 0 and not R.logged[lang] then
+        R.logged[lang] = true
+        local dropped = 0
+        for _, ev in ipairs(R.events) do
+            local L = W.evLines[ev]
+            if L and L.state == "read" and gsa1.EmoteLinesInfo then
+                local ok, info = pcall(gsa1.EmoteLinesInfo, ev)
+                if ok and type(info) == "table" and type(info.dropped) == "table" then
+                    dropped = dropped + (tonumber(info.dropped[lang]) or 0)
+                end
+            end
+        end
+        log("%s", W.LinesSelfCheck(W.Title(R.entry), lang, R, dropped))
+    end
+    local E = W.editor
+    if E and E.entry == R.entry and E.LinesChanged then E.LinesChanged() end
+    for P in pairs(W.pickers) do
+        if P.entry == R.entry and P.LinesChanged then pcall(P.LinesChanged) end
+    end
+end
+-- line i of cutscene ev in the chosen language: full ("\n" between rows), short (at most 28 characters, cut by the module);
+-- nil when lines are off, not read (yet) or the cutscene has none
+function W.Line(ev, i, lang)
+    ev, i = tonumber(ev), tonumber(i)
+    if not (ev and i and i >= 0 and W.LinesOn()) then return nil end
+    local L = W.evLines[ev]
+    if not (L and L.state == "read" and i < (tonumber(L.n) or 0)) then return nil end
+    lang = lang or W.LinesLanguage()
+    local t = L.text[lang]
+    if not t then
+        t = {}
+        L.text[lang] = t
+    end
+    local c = t[i]
+    if c == nil then
+        local ok, full, short = pcall(gsa1.EmoteLine, ev, lang, i)
+        c = (ok and type(full) == "string") and { full, type(short) == "string" and short or full } or false
+        t[i] = c
+    end
+    if not c then return nil end
+    return c[1], c[2]
+end
+-- the Cutscene list's label of cutscene cs (W.EvCutscenes' rows) with the short form of its first line
+function W.EvComboLabel(cs, entry)
+    local label = W.EvLabel(cs.event, entry, cs.cast, cs.count)
+    local _, short = W.Line(cs.event, 0)
+    return W.EvLabelLine(label, short)
+end
+-- the short form and the tooltip's words of the line beside cutscene animation e in cutscene ev (nil: its home)
+function W.RowLine(e, ev)
+    local ln, how = W.LineOf(e, ev)
+    if ln < 0 then return "", nil end
+    local full, short = W.Line(ev or e.event, ln)
+    if not full then return "", nil end
+    return short, string.format("\"%s\" (%s)", full, W.LINE_HOW[how] or "beside it")
+end
+-- the page's status line
+function W.LinesStatusLine()
+    if not W.LinesSupported() then
+        return string.format("dialogue lines: need G-SA1 module %s (feature \"emote\" %d)", W.LINES_NEEDS.module,
+            W.LINES_NEEDS.version)
+    end
+    local lang = W.LinesLanguage()
+    if lang == 0 then return "dialogue lines: off (Cutscene dialogue in the lists)" end
+    if not W.EvOffered() then return "dialogue lines: the cutscene animations are off" end
+    local R = W.linesRead
+    if not R then return "dialogue lines: read when the page shows a character" end
+    return W.LinesStatusText(R) .. string.format(" for %s (%s)", W.Title(R.entry), W.LanguageName(lang))
+end
+do
+    local fn = function() W.LinesThink(SysTime()) end
+    hook.Add("Think", "gsa1_wheel_lines", GSA1.Guard and GSA1.Guard("wheel lines", fn) or fn)
+end
+hook.Add("ShutDown", "gsa1_wheel_lines", function()
+    W.evLines, W.linesRead = {}, nil       -- the map's end: nothing of the lines is kept
+end)
+if cvars and cvars.AddChangeCallback then
+    cvars.AddChangeCallback("gsa1_wheel_ev_lines", function()
+        local E = W.editor
+        local entry = (W.linesRead and W.linesRead.entry) or (E and E.entry)
+        if entry then
+            W.LinesRead(entry)
+            if W.linesRead then W.linesRead.lang = nil end
+        end
+        if E and E.LinesChanged then E.LinesChanged() end
+    end, "gsa1_wheel")
+end
+
 -- a face animation from the wheel (feat/cl_faces.lua's GSA1.Faces; guarded: faces_wheel_plan.md 5.5)
 function W.PlayFace(C, entry, name)
     local F = GSA1.Faces
@@ -611,7 +904,7 @@ function W.FaceTrigger(C, how)
     local sel, page, entry, wheel = W.sel, W.page, W.entry, W.wheel
     W.Close(nil, true)
     local F = GSA1.Faces
-    local faces = F ~= nil and F.Play ~= nil and (not F.HasFaces or F.HasFaces(entry))
+    local faces = F ~= nil and F.Play ~= nil and (not F.HasFaces or F.HasFaces(entry)) and not W.NO_FACE_WHY[entry]
     if sel == 0 then
         local face = wheel.centre and wheel.centre.face
         if face and faces then
@@ -637,9 +930,65 @@ function W.CloseReason(C)
     return W.Busy()
 end
 
+-- 1.0.0-beta2 (sadc docs/research/gsa1_100_b2.md 11; emotes_ev.md 16.2.2): THE WHEEL'S SELF-CHECK LINE. Dr. Eggman's and
+-- Tikal's lists (their entries), and the pace of the first animation of theirs the wheel plays: the frames it advances per pair
+-- (one game frame; libsa1's queue moves twice a pair for them, so 2 x the rate is the game's own pace) over its first 30 pairs,
+-- read from gsa1.EmoteState each tick and divided by the pairs that tick ran. Numbers only.
+W.PACE_PAIRS = 30
+function W.ListCount(entry)
+    local l = W.ListOf(entry)
+    return l and (tonumber(l.n) or #l) or 0
+end
+function W.SelfCheckLine(pace)
+    return string.format("wheel: self-check: eggman %d entries, tikal %d; %s", W.ListCount("eggman"), W.ListCount("tikal"),
+        pace or "pace not measured yet (it is measured the first time Dr. Eggman or Tikal plays an animation from the wheel)")
+end
+function W.PaceBegin(C, e, entry, rate)
+    if W.paceDone or not C or not C.id then return end
+    local kind = W.KindForm(entry)
+    if kind ~= 1 and kind ~= 4 then return end
+    W.paceProbe = { id = C.id, entry = entry, name = e.name ~= "" and e.name or e.key, rate = rate or 1, n = 0, sum = 0,
+                    last = nil, ticks = 0 }
+end
+-- the pairs the character's last tick ran (gsa1.GetState's "pairs": below 30 frames a second one tick runs two pairs or more,
+-- above 60 some ticks run none, so the frames a tick advances are divided by them); 1 when the module does not say
+W.paceState = W.paceState or {}
+function W.PacePairs(id)
+    if not (gsa1 and gsa1.GetState) then return 1 end
+    local ok, s = pcall(gsa1.GetState, id, W.paceState)
+    local n = ok and type(s) == "table" and tonumber(s.pairs) or nil
+    return n and n >= 0 and math.floor(n) or 1
+end
+function W.PaceThink()
+    local p = W.paceProbe
+    if not p or not (gsa1 and gsa1.EmoteState) then return end
+    p.ticks = p.ticks + 1
+    local ok, st, _, _, frame = pcall(gsa1.EmoteState, p.id)
+    frame = ok and tonumber(frame) or nil
+    local playing = ok and (st == emote_const("STATE_PLAYING", 1))
+    if playing and frame then
+        local np = W.PacePairs(p.id)
+        if p.last and np > 0 then
+            local d = frame - p.last
+            if d > 0 and d < 32 * np then p.n, p.sum = p.n + np, p.sum + d end
+        end
+        p.last = frame
+    elseif p.ticks > 2 then
+        p.last = nil
+    end
+    local over = p.n >= W.PACE_PAIRS or ((not playing) and p.ticks > 40) or p.ticks > 300
+    if not over then return end
+    W.paceProbe = nil
+    if p.n < 5 then return end          -- too short to say: the next one of theirs is measured
+    W.paceDone = true
+    log("%s", W.SelfCheckLine(string.format("pace %.2f frames per pair over the first %d pairs (%s's %s at %s)", p.sum / p.n,
+        p.n, W.Title(p.entry), tostring(p.name), W.SpeedText(p.rate))))
+end
+
 -- every frame, before the character's tick (GSA1PreTick: cl_pad.lua's PadUpdate has read the controller of this frame)
 function W.Think()
-    local C = GSA1.Char
+    W.PaceThink()                  -- (1.0.0-beta2: the self-check's pace, one sample a tick)
+    local C = W.Target()           -- (1.0.0-beta2: GSA1.WheelTarget, default your own character)
     local now = SysTime()
     local raw, how = W.WheelDown()
     if W.open then
@@ -860,6 +1209,11 @@ hook.Add("GSA1CharacterCreated", "gsa1_wheel", function(C, how)
     W.playing = nil
     W.evWait = nil
     local entry = C and C.name
+    -- 1.0.0-beta2: the wheel's self-check line once a session (Dr. Eggman's and Tikal's lists), with the module and the disc
+    if have() and not W.selfLogged and W.ListOf("sonic") then
+        W.selfLogged = true
+        log("%s", W.SelfCheckLine())
+    end
     if entry and W.EntryOf(entry) and have() then
         local w = W.WheelOf(entry)
         log("%s's wheel: %d of 33 slots (%s)", W.Title(entry), W.UsedCount(w), W.data[entry] and "your file" or "the defaults")
@@ -1139,12 +1493,13 @@ local function stext(text, font, x, y, col, off)
     draw.SimpleText(text, font, x, y, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end
 
--- what a slot shows: its internal name, "(stop)", "-" or "missing: <name>"
-function W.SlotText(slot, list, n)
+-- what a slot shows: its internal name, "(stop)", "-" or "missing: <name>" (entry: whose wheel, for a file slot's folder)
+function W.SlotText(slot, list, n, entry)
     if not slot or not slot.body then return "-" end
     if slot.body == "stop" then return "(stop)" end
-    local e, why = slot_entry(slot, list)
+    local e, why = slot_entry(slot, list, entry)
     if not e then return W.Shorten(why == "the catalogue is not loaded" and (slot.name or slot.body) or why, n or 14) end
+    if e.file then return W.Shorten(W.FileTitle(e.name), n or 14) end      -- (1.0.0-beta2: an animation file)
     return W.Shorten(e.name ~= "" and e.name or e.key, n or 14)
 end
 -- does the loaded module hold poses (feature "emote" 2: gsa1.EMOTE.HOLD)
@@ -1174,11 +1529,11 @@ function W.CentreLines()
         out[1] = "(stop)"
         out[2] = "back to the game's pose"
     else
-        local e, why = slot_entry(slot, W.list)
+        local e, why = slot_entry(slot, W.list, W.entry)
         if e then
-            out[1] = e.name ~= "" and e.name or e.key
-            out[2] = string.format("%s - %d frames", e.source == 1 and ("extra " .. e.index) or ("#" .. e.index),
-                tonumber(e.frames) or 0)
+            out[1] = e.file and W.FileTitle(e.name) or (e.name ~= "" and e.name or e.key)
+            out[2] = string.format("%s - %d frames", e.file and "animation file" or (e.source == 1 and ("extra " .. e.index) or
+                ("#" .. e.index)), tonumber(e.frames) or 0)
             out[3] = W.PlaysText(slot, e)
             -- 0.9.4e: the play rate when it is not the game's
             local rate = W.PlayRate(slot, cv.speed:GetFloat())
@@ -1192,7 +1547,7 @@ function W.CentreLines()
 end
 function W.HintLine()
     local F = GSA1.Faces
-    local faces = F ~= nil and F.Play ~= nil and (not F.HasFaces or F.HasFaces(W.entry))
+    local faces = F ~= nil and F.Play ~= nil and (not F.HasFaces or F.HasFaces(W.entry)) and not W.NO_FACE_WHY[W.entry]
     local pages = W.wheel and #W.Pages(W.wheel) > 1
     -- 0.9.5: the open wheel's actions' hints ("B / RS: board" for Sonic and Tails)
     local extra = ""
@@ -1295,7 +1650,7 @@ function W.PaintWheel(g, f, k, dt)
         local slot, lp, np = page[s], g.lab[s], g.num[s]
         local lit = (W.glow[s] or 0) > 0.5
         stext(tostring(s), f.small, np.x, np.y, lit and white or dim, off)
-        local text = fit("label", W.SlotText(slot, W.list, 40), g.labW)
+        local text = fit("label", W.SlotText(slot, W.list, 40, W.entry), g.labW)
         stext(text, f.label, lp.x, lp.y, (W.SlotUsed(slot) or lit) and white or dim, off)
         if slot and slot.face then
             stext(fit("small", slot.face, g.labW, "face"), f.small, lp.x, lp.y + px.label * 0.95, lit and dark or gold, off)
@@ -1458,17 +1813,23 @@ function W.PageRows(entry, list)
     return rows
 end
 
--- a row's tooltip: the SA Tools label and the folded variants; a greyed row's reason
-function W.RowTip(r)
+-- a row's tooltip: its internal name and its own title (number, group, frames, how it plays) and the folded variants; a
+-- greyed row's reason. C5 (1.0.0-beta2, sadc build/research/plan100b2/r2/section.md 3; the owner's answer 54): no SA Tools
+-- label, even from a module that still gives one (libsa1 writes "" for every label now). ev (1.0.0-beta2): the cutscene the
+-- list shows (nil: the row's home): a cutscene animation's tooltip adds the line said beside it and how it sits
+function W.RowTip(r, ev)
     if r.greyed then return r.name .. ": " .. r.greyed end
     if r.ev and r.e then
         -- round 100-EV: the cutscene's cast and the frames (no SA Tools label: review RX.10)
         local cast = {}
         for _, nm in ipairs(type(r.e.cast) == "table" and r.e.cast or {}) do cast[#cast + 1] = W.CAST_TITLES[nm] or nm end
-        return string.format("%s: %s (%s), in %s; %d frames%s", r.short, r.name, W.EvStory(r.e.event),
-            #cast > 0 and table.concat(cast, ", ") or "the cutscene", r.frames, r.notes ~= "" and ("; " .. r.notes) or "")
+        local _, words = W.RowLine(r.e, ev)
+        return string.format("%s: %s (%s), in %s; %d frames%s%s", r.short, r.name, W.EvStory(r.e.event),
+            #cast > 0 and table.concat(cast, ", ") or "the cutscene", r.frames, r.notes ~= "" and ("; " .. r.notes) or "",
+            words and ("\n" .. words) or "")
     end
-    local t = r.e and r.e.label ~= "" and r.e.label or r.name
+    local t = string.format("%s - %s%s (%s, %s frames%s)", r.name, r.extra and "x" or "#", tostring(r.num), tostring(r.group),
+        tostring(r.frames), r.plays ~= "" and (", plays " .. r.plays) or "")
     if #r.variants > 0 then
         local v = {}
         for _, e in ipairs(r.variants) do v[#v + 1] = e.source == 1 and ("x" .. e.index) or ("#" .. e.index) end
@@ -1564,10 +1925,10 @@ end
 -- the entry the page starts with: the current character's, else the character setting's
 local function current_entry()
     local C = GSA1.Char
-    if C and C.name and W.EntryOf(C.name) and not (C.def and C.def.nowheel) then return C.name end
+    if C and C.name and W.EntryOf(C.name) and W.CharHasWheel(C, C.name) then return C.name end
     local c = GSA1.CharacterByName and GSA1.CharacterByName(GSA1.cv and GSA1.cv.character and
         GSA1.cv.character:GetString() or "sonic")
-    return c and not c.nowheel and c.name or "sonic"
+    return c and W.HasWheelDef(c, c.name) and c.name or "sonic"
 end
 W.CurrentEntry = current_entry
 
@@ -1608,6 +1969,12 @@ function W.StatusLines(E)
     if W.playing then out[#out + 1] = "last played: " .. tostring(W.playing.name ~= "" and W.playing.name or W.playing.key) end
     -- round 100-EV: the cutscene animations
     out[#out + 1] = W.EvStatusLine(list, entry)
+    out[#out + 1] = W.LinesStatusLine()     -- 1.0.0-beta2: their lines
+    -- 1.0.0-beta2: Dr. Eggman's and Tikal's wheels, when the module lists none of their animations: why (emotes_ev.md 16.2.4)
+    for _, c in ipairs(GSA1.ListedCharacters and GSA1.ListedCharacters() or {}) do
+        local why = c.wheelIfListed and W.NoWheelText(c.name)
+        if why then out[#out + 1] = why end
+    end
     local m = cv.summary:GetString()
     out[#out + 1] = "your changed wheels: " .. (m ~= "" and m or "none")
     return out
@@ -1669,7 +2036,7 @@ local function paint_mini(self, w, h, E)
         local slot = wheel.pages[E.page][s]
         draw.SimpleText(tostring(s), "DermaDefault", x, y - 8, Color(200, 200, 200, 255), TEXT_ALIGN_CENTER,
             TEXT_ALIGN_CENTER)
-        draw.SimpleText(W.SlotText(slot, list, 11), "DermaDefault", x, y + 4, Color(255, 255, 255, 255), TEXT_ALIGN_CENTER,
+        draw.SimpleText(W.SlotText(slot, list, 11, E.entry), "DermaDefault", x, y + 4, Color(255, 255, 255, 255), TEXT_ALIGN_CENTER,
             TEXT_ALIGN_CENTER)
         -- the face marker and (0.9.4e) the slot's play rate when it is not 1x
         local sp = W.SlotSpeed(slot)
@@ -1707,11 +2074,13 @@ function W.NewEditor(entry)
         E.shown = {}
         for _, r in ipairs(rows) do
             if W.RowMatches(r, find, E.groupValue, E.evValue) then
+                -- 1.0.0-beta2: the Line column, the line beside a cutscene animation in the cutscene shown (its home under "All")
+                local lineShort = r.ev and r.e and W.RowLine(r.e, E.evValue) or ""
                 local line = l:AddLine(r.ev and r.short or (r.extra and ("x" .. r.num) or tostring(r.num)), r.name,
-                    tostring(r.frames), r.plays, r.group, on[r.key] or "", r.notes or "")
+                    tostring(r.frames), r.plays, r.group, on[r.key] or "", r.notes or "", lineShort)
                 if line then
                     line.gsa1Row = r
-                    if line.SetTooltip then line:SetTooltip(W.RowTip(r)) end
+                    if line.SetTooltip then line:SetTooltip(W.RowTip(r, E.evValue)) end
                     if r.greyed then
                         if line.SetSelectable then line:SetSelectable(false) end
                         if type(line.Columns) == "table" then
@@ -1735,7 +2104,7 @@ function W.NewEditor(entry)
         local w = E.Wheel()
         local glist = W.ListOf(E.entry)
         local F = GSA1.Faces
-        local faces = F ~= nil and F.Library ~= nil and (not F.HasFaces or F.HasFaces(E.entry))
+        local faces = F ~= nil and F.Library ~= nil and (not F.HasFaces or F.HasFaces(E.entry)) and not W.NO_FACE_WHY[E.entry]
         local slot = E.Slot()
         if E.selLine and E.selLine.SetText then
             if E.sel == 0 then
@@ -1748,10 +2117,10 @@ function W.NewEditor(entry)
                 elseif slot.body == "stop" then
                     text = "(stop)"
                 else
-                    local e, why = W.SlotEntry(slot, glist)
-                    text = e and string.format("%s  #%s  %d frames, %s%s", e.name, e.source == 1 and ("x" .. e.index) or
-                        tostring(e.index), tonumber(e.frames) or 0, W.PlaysText(slot, e), W.SlotSpeed(slot) ~= 1 and
-                        (", " .. W.SpeedText(W.SlotSpeed(slot))) or "") or why
+                    local e, why = W.SlotEntry(slot, glist, E.entry)
+                    text = e and string.format("%s  #%s  %d frames, %s%s", e.name, e.file and "file" or (e.source == 1 and
+                        ("x" .. e.index) or tostring(e.index)), tonumber(e.frames) or 0, W.PlaysText(slot, e),
+                        W.SlotSpeed(slot) ~= 1 and (", " .. W.SpeedText(W.SlotSpeed(slot))) or "") or why
                 end
                 E.selLine:SetText(string.format("Page %d, slot %d: %s", E.page, E.sel, text))
             end
@@ -1763,7 +2132,7 @@ function W.NewEditor(entry)
         -- 0.9.4b: "Hold the last pose" - on unless switched off; it matters for an animation that plays once and is not
         -- looped (greyed otherwise, and without a module that holds)
         if E.holdBox then
-            local e = slot and slot.body and slot.body ~= "stop" and W.SlotEntry(slot, glist) or nil
+            local e = slot and slot.body and slot.body ~= "stop" and W.SlotEntry(slot, glist, E.entry) or nil
             local can = E.sel ~= 0 and slot ~= nil and slot.body ~= nil and slot.body ~= "stop" and not slot.loop and
                 (e == nil or e.play ~= "loop") and W.HoldSupported()
             if E.holdBox.SetChecked then E.holdBox:SetChecked(E.sel ~= 0 and slot ~= nil and not slot.nohold) end
@@ -1807,8 +2176,10 @@ function W.NewEditor(entry)
                 E.faceNote:SetText("Face animations come with the Faces page (G-SA1's feature \"faces\").")
             elseif not faces then
                 local c = W.EntryOf(E.entry)
-                E.faceNote:SetText(string.format("%s has no face in the game: no face animations.", c and c.kind == 6 and
-                    "E-102" or "Super Sonic"))
+                -- 1.0.0-beta2: Dr. Eggman's and Tikal's reasons (emotes_ev.md 16.2.3 item 3)
+                E.faceNote:SetText(W.NO_FACE_WHY[E.entry] and (W.NO_FACE_WHY[E.entry] .. ": no face animations.") or
+                    string.format("%s has no face in the game: no face animations.", c and c.kind == 6 and "E-102" or
+                    "Super Sonic"))
             else
                 E.faceNote:SetText("Face animations are made on the Faces page; the face trigger plays this one with the "
                     .. "slot's animation.")
@@ -1816,11 +2187,17 @@ function W.NewEditor(entry)
         end
         E.syncing = false
         E.Fill()
+        -- (1.0.0-beta2: the page's other lists follow, e.g. photo mode's cast's "Animation files", feat/cl_anims.lua)
+        if valid() and hook and hook.Run then
+            local ok, err = pcall(hook.Run, "GSA1WheelPageRefresh", E)
+            if not ok then log("error in a GSA1WheelPageRefresh hook: %s", tostring(err)) end
+        end
     end
     function E.SetEntry(name)
         if not W.EntryOf(name) then return false end
         E.entry, E.page, E.sel, E.note = name, 1, 1, nil
         E.evValue, E.pickedRow = nil, nil       -- round 100-EV
+        W.LinesRead(name)                       -- 1.0.0-beta2: its cutscenes' lines, in the background
         E.FillEv()
         E.Refresh()
         return true
@@ -1831,21 +2208,88 @@ function W.NewEditor(entry)
         if not cb then return end
         if cb.Clear then cb:Clear() end
         cb:AddChoice("All cutscenes", "all", E.evValue == nil)
+        E.evChoiceEvent = {}
         for _, cs in ipairs(W.EvCutscenes(W.ListOf(E.entry))) do
-            cb:AddChoice(W.EvLabel(cs.event, E.entry, cs.cast, cs.count), tostring(cs.event), E.evValue == cs.event)
+            -- 1.0.0-beta2: with the start of the cutscene's first line (emotes_ev.md 16.3.6)
+            local text = W.EvComboLabel(cs, E.entry)
+            E.evChoiceEvent[text] = cs.event
+            cb:AddChoice(text, tostring(cs.event), E.evValue == cs.event)
         end
         if cb.SetVisible then cb:SetVisible(E.groupValue == W.EV_GROUP) end
+        E.FillLineLabel()
+    end
+    -- 1.0.0-beta2: the label under the Cutscene list: the chosen cutscene's whole first line, in its rows
+    function E.FillLineLabel()
+        local lb = E.evLineLabel
+        if not lb then return end
+        local full = E.evValue and W.Line(E.evValue, 0) or nil
+        local text = full and ("First line: " .. full) or ""
+        if lb.SetText then lb:SetText(text) end
+        if lb.SetVisible then lb:SetVisible(E.groupValue == W.EV_GROUP and text ~= "") end
+        E.evLineText = text
+    end
+    -- 1.0.0-beta2: the lines were read (or the language changed): the lists again; the Cutscene list only while it is shut
+    -- (never rebuilt while open: emotes_ev.md 16.3.6)
+    -- 1.0.0-beta2 (emotes_ev.md 16.3.6): the Line column only while lines are on (Garry's Mod's DListView_Column: a fixed width of
+    -- 0 hides it, its own range shows it again; UNVERIFIED in the game, the owner's checklist)
+    function E.ShowLineColumn()
+        local col = E.lineColumn
+        if not col then return end
+        local on = W.LinesOn()
+        if E.lineShown == on then return end
+        E.lineShown = on
+        pcall(function()
+            if on then
+                if col.SetMinWidth then col:SetMinWidth(30) end
+                if col.SetMaxWidth then col:SetMaxWidth(19200) end
+                if col.SetWidth then col:SetWidth(180) end
+            elseif col.SetFixedWidth then
+                col:SetFixedWidth(0)
+            end
+            if E.list and E.list.InvalidateLayout then E.list:InvalidateLayout() end
+        end)
+    end
+    function E.LinesChanged()
+        if not valid() then return end
+        E.ShowLineColumn()
+        local cb = E.evCombo
+        if cb and cb.IsMenuOpen and cb:IsMenuOpen() == true then
+            E.evPendingFill = true
+        else
+            E.FillEv()
+        end
+        E.Fill()
+    end
+    -- 1.0.0-beta2: the open Cutscene list's choices get their whole first line as a tooltip (Garry's Mod's DComboBox makes
+    -- its menu when it opens: OnMenuOpened(menu); UNVERIFIED in the game whether a menu option shows it - the label under the
+    -- list always does)
+    function E.ChoiceTips(menu)
+        local canvas = menu and menu.GetCanvas and menu:GetCanvas() or menu
+        local kids = canvas and canvas.GetChildren and canvas:GetChildren() or {}
+        local n = 0
+        for _, opt in ipairs(type(kids) == "table" and kids or {}) do
+            local text = opt.GetText and opt:GetText()
+            local ev = text and E.evChoiceEvent and E.evChoiceEvent[text]
+            local full = ev and W.Line(ev, 0)
+            if full and opt.SetTooltip then
+                opt:SetTooltip(full)
+                n = n + 1
+            end
+        end
+        return n
     end
     function E.SetEv(ev)
         ev = tonumber(ev)
         E.evValue = ev
         E.pickedRow = nil
+        E.FillLineLabel()
         E.Fill()
     end
     function E.SetGroup(g)
         E.groupValue = g or "All"
         if E.groupValue ~= W.EV_GROUP then E.evValue = nil else E.FillEv() end
         if E.evCombo and E.evCombo.SetVisible then E.evCombo:SetVisible(E.groupValue == W.EV_GROUP) end
+        E.FillLineLabel()
         E.Fill()
     end
     -- round 100-EV: the row picked in the list (Play it on your character then plays it; a slot click forgets it)
@@ -1905,13 +2349,23 @@ function W.NewEditor(entry)
         end
         local w = W.Edit(E.entry)
         local slot = w.pages[E.page][target]
-        slot.body, slot.name = r.e.key, r.e.name ~= "" and r.e.name or nil
+        if r.e.file then
+            -- 1.0.0-beta2: an animation file (the third list, photo mode's cast's feat/cl_anims.lua): body "file", its name
+            slot.body, slot.name = "file", tostring(r.e.name or "")
+        else
+            slot.body, slot.name = r.e.key, r.e.name ~= "" and r.e.name or nil
+        end
         W.Save()
-        log("%s's wheel: page %d slot %d = %s (%s)", W.Title(E.entry), E.page, target, tostring(r.e.name), r.e.key)
+        log("%s's wheel: page %d slot %d = %s (%s)", W.Title(E.entry), E.page, target, tostring(r.e.name), slot.body)
         if not s then E.sel = target % W.SLOTS + 1 end
         E.note = nil
         E.Refresh()
         return true
+    end
+    -- 1.0.0-beta2: an animation file of the entry's folder into slot s (default: the selected slot, as E.Assign)
+    function E.AssignFile(name, s)
+        if type(name) ~= "string" or name == "" then return false end
+        return E.Assign({ name = name, e = { key = "file", name = name, file = true } }, s)
     end
     function E.Clear()
         local w = W.Edit(E.entry)
@@ -1995,7 +2449,7 @@ function W.NewEditor(entry)
             return "An animation that ends in a pose (it plays once) stays on its last frame until you move, jump, press "
                 .. "the action button or pick another animation; choosing it again on the wheel goes back to standing."
         end
-        local e = W.SlotEntry(slot, W.ListOf(E.entry))
+        local e = W.SlotEntry(slot, W.ListOf(E.entry), E.entry)
         if slot.loop or (e and e.play == "loop") then
             return "This one loops until you move: there is no last pose to hold."
         end
@@ -2013,8 +2467,8 @@ function W.NewEditor(entry)
                 E.Refresh()
                 return false
             end
-            if F.HasFaces and not F.HasFaces(E.entry) then
-                E.note = W.Title(E.entry) .. " has no face in the game"
+            if (F.HasFaces and not F.HasFaces(E.entry)) or W.NO_FACE_WHY[E.entry] then
+                E.note = W.NO_FACE_WHY[E.entry] or (W.Title(E.entry) .. " has no face in the game")
                 E.Refresh()
                 return false
             end
@@ -2052,7 +2506,7 @@ function W.NewEditor(entry)
         local w = E.Wheel()
         local slot = E.Slot()
         local F = GSA1.Faces
-        local faces = F ~= nil and F.Play ~= nil and (not F.HasFaces or F.HasFaces(E.entry))
+        local faces = F ~= nil and F.Play ~= nil and (not F.HasFaces or F.HasFaces(E.entry)) and not W.NO_FACE_WHY[E.entry]
         if E.sel == 0 then
             if w.centre.face and faces then return W.PlayFace(C, E.entry, w.centre.face) end
             return false
@@ -2167,6 +2621,11 @@ function W.BuildPage(panel)
     panel:CheckBox("Lift cutscene poses onto the floor", "gsa1_wheel_ev_lift")
     panel:ControlHelp("Lying and kneeling poses were made for the cutscenes' own floor: lifted, the character lies on the "
         .. "floor and not up to about 2 units in it. Only the drawing moves; off: where the game puts them.")
+    -- 1.0.0-beta2 (emotes_ev.md 16.5): the cutscenes' lines in the lists
+    choice_combo(panel, "Cutscene dialogue in the lists", "gsa1_wheel_ev_lines", W.LINE_LANGUAGES)
+    panel:ControlHelp("The Cutscene list shows the start of each cutscene's first line of dialogue, the line under it the "
+        .. "whole line, and each cutscene animation the line said around the moment it plays. Read from your disc while "
+        .. "you play (in the background), kept in memory only, never written anywhere. Off: no line is read.")
 
     -- the wheels
     panel:Help("The wheels")
@@ -2269,7 +2728,18 @@ function W.BuildPage(panel)
         E.evCombo.OnSelect = function(_, _, _, data)
             E.SetEv(data ~= "all" and data or nil)
         end
+        -- 1.0.0-beta2: the whole first line on each open choice; a rebuild that waited for the list to close
+        E.evCombo.OnMenuOpened = function(_, menu) pcall(E.ChoiceTips, menu) end
+        local baseThink = E.evCombo.Think
+        E.evCombo.Think = function(self)
+            if baseThink then baseThink(self) end
+            if E.evPendingFill and not (self.IsMenuOpen and self:IsMenuOpen() == true) then
+                E.evPendingFill = nil
+                E.FillEv()
+            end
+        end
     end
+    E.evLineLabel = panel:Help("")         -- 1.0.0-beta2: the chosen cutscene's whole first line
     E.FillEv()
     local list = vgui.Create("DListView", panel)
     if list.SetMultiSelect then list:SetMultiSelect(false) end
@@ -2280,6 +2750,7 @@ function W.BuildPage(panel)
     list:AddColumn("Group")
     list:AddColumn("On wheel")
     list:AddColumn("Notes")                 -- round 100-EV: the cutscene animations' plain words
+    E.lineColumn = list:AddColumn("Line")   -- 1.0.0-beta2: the line said beside a cutscene animation (hidden while off)
     if list.SetTall then list:SetTall(380) end
     panel:AddItem(list)
     E.list = list
@@ -2299,6 +2770,13 @@ function W.BuildPage(panel)
     list.OnRowRightClick = function(_, _, line)
         if line and line.gsa1Row then E.Menu(line.gsa1Row) end
     end
+    -- 1.0.0-beta2 (sadc docs/research/gsa1_100_b2.md M-5; gsa1_100_photo.md 6.8): the body chooser's third list, "Animation
+    -- files", comes from the feature that reads them (photo mode's cast, feat/cl_anims.lua) through this hook: it adds its
+    -- controls to the panel and puts a file into a slot with E.AssignFile(name); GSA1WheelPageRefresh(E) follows E.entry
+    if hook and hook.Run then
+        local ok, err = pcall(hook.Run, "GSA1WheelPageExtra", panel, E)
+        if not ok then log("error in a GSA1WheelPageExtra hook: %s", tostring(err)) end
+    end
     local resetB = panel:Button("Reset this character's wheel to the defaults")
     if resetB then resetB.DoClick = function() E.Reset() end end
     E.resetButton = resetB
@@ -2310,6 +2788,8 @@ function W.BuildPage(panel)
     panel:Help("Status")
     live_label(panel, function() return W.StatusLines(E) end)
     E.Refresh()
+    E.ShowLineColumn()
+    W.LinesRead(E.entry)                    -- 1.0.0-beta2: the page opens on a character: its cutscenes' lines, in the background
 end
 
 -- round 100-EV (emotes_ev.md 6): the cutscene animations' picker on any panel (photo mode's Animation Player uses it): a
@@ -2321,7 +2801,7 @@ function W.BuildPicker(panel, entry, onPick)
     P.combo = panel:ComboBox("Cutscene")
     local list = vgui.Create("DListView", panel)
     if list.SetMultiSelect then list:SetMultiSelect(false) end
-    for _, col in ipairs({ "#", "Internal name", "Frames", "Plays", "Notes" }) do list:AddColumn(col) end
+    for _, col in ipairs({ "#", "Internal name", "Frames", "Plays", "Notes", "Line" }) do list:AddColumn(col) end
     if list.SetTall then list:SetTall(260) end
     panel:AddItem(list)
     P.list = list
@@ -2331,10 +2811,10 @@ function W.BuildPicker(panel, entry, onPick)
         if not W.EvOffered() then return P end
         for _, r in ipairs(W.PageRows(P.entry, W.ListOf(P.entry))) do
             if r.ev and W.EvIn(r.e, P.ev) then
-                local line = P.list:AddLine(r.short, r.name, tostring(r.frames), r.plays, r.notes or "")
+                local line = P.list:AddLine(r.short, r.name, tostring(r.frames), r.plays, r.notes or "", W.RowLine(r.e, P.ev))
                 if line then
                     line.gsa1Row = r
-                    if line.SetTooltip then line:SetTooltip(W.RowTip(r)) end
+                    if line.SetTooltip then line:SetTooltip(W.RowTip(r, P.ev)) end
                 end
                 P.rows[#P.rows + 1] = r
             end
@@ -2347,12 +2827,19 @@ function W.BuildPicker(panel, entry, onPick)
         if cb.Clear then cb:Clear() end
         cb:AddChoice("All cutscenes", "all", P.ev == nil)
         for _, cs in ipairs(W.EvCutscenes(W.ListOf(P.entry))) do
-            cb:AddChoice(W.EvLabel(cs.event, P.entry, cs.cast, cs.count), tostring(cs.event), P.ev == cs.event)
+            cb:AddChoice(W.EvComboLabel(cs, P.entry), tostring(cs.event), P.ev == cs.event)     -- (1.0.0-beta2: with its line)
         end
+    end
+    -- 1.0.0-beta2: the lines were read (W.LinesDone): the combo (only while it is shut) and the rows again
+    function P.LinesChanged()
+        local cb = P.combo
+        if not (cb and cb.IsMenuOpen and cb:IsMenuOpen() == true) then P.FillCombo() end
+        P.Fill()
     end
     function P.SetEntry(e)
         if not W.EntryOf(e) then return false end
         P.entry, P.ev = e, nil
+        W.LinesRead(e)
         P.FillCombo()
         P.Fill()
         return true
@@ -2376,6 +2863,8 @@ function W.BuildPicker(panel, entry, onPick)
         end
     end
     P.use = use
+    W.pickers[P] = true                 -- (1.0.0-beta2: W.LinesDone refreshes it)
+    W.LinesRead(P.entry)
     P.FillCombo()
     P.Fill()
     return P

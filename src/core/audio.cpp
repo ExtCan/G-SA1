@@ -483,6 +483,31 @@ bool Audio::music_state(MusicState &o) const
 #endif
 }
 
+// 1.0.0-beta2 (feature "cast" 1): a lasting sound (audio.hpp). libsa1's own answers: the cue the mixer would make of the event
+// (sa1_audio_cue_from_event: KEEP = refreshed every frame while it lasts) and the tone's layers (sa1_audio_sound_info.loops)
+bool Audio::sound_lasts(const sa1_event &e) const
+{
+    if (!cur_.audio || e.type != SA1_EVENT_SOUND) {
+        return false;
+    }
+    sa1_audio_cue cue;
+    std::memset(&cue, 0, sizeof cue);
+    cue.struct_size = sizeof cue;
+    if (sa1_audio_cue_from_event(cur_.audio, &e, &cue) != SA1_OK) {
+        return false;
+    }
+    if (cue.type == SA1_AUDIO_CUE_KEEP) {
+        return true;
+    }
+    if (cue.type != SA1_AUDIO_CUE_PLAY) {
+        return false;
+    }
+    sa1_audio_sound info;
+    std::memset(&info, 0, sizeof info);
+    info.struct_size = sizeof info;
+    return sa1_audio_sound_info(cur_.audio, cue.tone, &info) == SA1_OK && info.loops != 0;
+}
+
 std::string Audio::music_name(int32_t music) const
 {
     if (!cur_.audio || music < 0) {

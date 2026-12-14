@@ -312,12 +312,12 @@ int main(int argc, char **argv)
         refused += !ob::make_records(desc(SA1_OBJTYPE_O_GRING, 0, 0, 0, 129, 40, 0), 4.0f, 1, r, err);
         refused += !ob::make_records(desc(SA1_OBJTYPE_O_GRING, 0, 0, 0, 5, 1, 0), 4.0f, 1, r, err);
         refused += !ob::make_records(desc(SA1_OBJTYPE_O_GRING, 0, 0, 0, 5, 40, 2), 4.0f, 1, r, err);
-        refused += !ob::make_records(desc(5, 0, 0, 0), 4.0f, 1, r, err);
+        refused += !ob::make_records(desc(ob::kMaxType + 1, 0, 0, 0), 4.0f, 1, r, err);   // (1.0.0-beta2: 5 .. 64 are the catalogue's)
         refused += !ob::make_records(desc(SA1_OBJTYPE_RING, 1e9f, 0, 0), 4.0f, 1, r, err);
         CHECK(ring && gbox && zero && abox && refused == 9,
               "records: a RING (params 0, its rotation, user tag object << 8 | index), the ground box upright (no rotation, "
               "contents 3) at any angle, the air box turned; refused %d of 9 (contents 9 / 2.5 / -1, a circle of 129, a "
-              "line of 129, spacing 1 HU, shape 2, type 5, a position off the map): %s", refused, err.c_str());
+              "line of 129, spacing 1 HU, shape 2, type 65, a position off the map): %s", refused, err.c_str());
     }
 
     // ---- the line split ---------------------------------------------------------------------------------------------
@@ -626,6 +626,161 @@ int main(int argc, char **argv)
         CHECK(bounded && nothing,
               "object_draw_bounds: x %.0f .. %.0f (the rings 1,500 HU away and the run at -300; Sonic's body at 0 is not "
               "what widens it); a render without OBJECT draws: none", bounded ? mn[0] : 0.0f, bounded ? mx[0] : 0.0f);
+    }
+
+    // ---- 1.0.0-beta2 (lane b2-o-gsa1; sadc docs/research/gsa1_100_set.md 11.3): the SET catalogue's generic path -------
+    {
+        const float hu = 4.0f;
+        ob::Desc d;
+        d.type = 9;                                     // SPRING
+        d.pos[0] = 100.0f;
+        d.pos[1] = -50.0f;
+        d.pos[2] = 8.0f;
+        d.ang[1] = 37.0f;
+        d.p[1] = 5.5f;
+        d.kinds = 0x9u;
+        std::vector<sa1_set_record> recs;
+        std::string err;
+        bool ok = ob::make_records(d, hu, 7, recs, err);
+        float rm[9];
+        ob::record_matrix(d.ang, rm);
+        bool rot = ok && recs.size() == 1 && std::memcmp(recs[0].rotation, rm, sizeof rm) == 0;
+        CHECK(ok && recs.size() == 1 && recs[0].type == 9 && near3(recs[0].position, d.pos, 0.0f) && rot &&
+                  recs[0].params[0] == 0.0f && recs[0].params[1] == 5.5f && recs[0].params[2] == 0.0f &&
+                  recs[0].kinds == 0x9u && recs[0].flags == 0u && recs[0].user == ((7ull << 8) | 0ull) &&
+                  ob::record_count(d) == 1,
+              "a Spring (type 9): one record at the entity's place, its record_matrix, params as given (0, 5.5, 0), kinds 0x9, "
+              "no flags, the user tag (object 7, record 0) %s", err.c_str());
+
+        // the raw words (O LINE RING's switch id in ang.x)
+        ob::Desc w = d;
+        w.type = 16;
+        w.kinds = 0;
+        w.words_set = ob::kWordX;
+        w.words[0] = 5;
+        w.words[1] = 77;                                // (not given: not passed on)
+        recs.clear();
+        err.clear();
+        bool wok = ob::make_records(w, hu, 8, recs, err);
+#if defined(SA1_API_SET_CATALOGUE)
+        CHECK(wok && recs.size() == 1 && recs[0].flags == SA1_SET_REC_RAW_X && recs[0].raw_ang[0] == 5 &&
+                  recs[0].raw_ang[1] == 0 && recs[0].raw_ang[2] == 0 && recs[0].reserved == 0 &&
+                  recs[0].struct_size == sizeof(sa1_set_record),
+              "an O LINE RING with the word x = 5: flags SA1_SET_REC_RAW_X, raw_ang {5, 0, 0} (a word not given is 0), the "
+              "record's full struct_size %s", err.c_str());
+#else
+        CHECK(!wok && !err.empty(), "a libsa1 without SA1_API_SET_CATALOGUE: a record with words refused (%s)", err.c_str());
+#endif
+
+        // a point type (the rockets): params = pos + p (the target relative to the entity); out of the map refused
+        ob::Desc r = d;
+        r.type = 21;
+        r.kinds = 0;
+        r.scl_point = true;
+        r.p[0] = 0.0f;
+        r.p[1] = 512.0f;
+        r.p[2] = -16.0f;
+        recs.clear();
+        err.clear();
+        bool rok = ob::make_records(r, hu, 9, recs, err);
+        const float want[3] = {100.0f, 462.0f, -8.0f};
+        bool at = rok && recs.size() == 1 && near3(recs[0].params, want, 1e-4f);
+        ob::Desc far = r;
+        far.p[1] = 66000.0f;
+        std::vector<sa1_set_record> recs2;
+        std::string err2;
+        bool fok = ob::make_records(far, hu, 10, recs2, err2);
+        r.scl_point = false;
+        recs2.clear();
+        std::string err3;
+        bool plain = ob::make_records(r, hu, 11, recs2, err3) && recs2.size() == 1 && recs2[0].params[1] == 512.0f;
+        CHECK(at && !fok && !err2.empty() && plain,
+              "a Rocket (type 21, a point): params = pos + p = (%.0f, %.0f, %.0f), so a moved rocket moves its target; a "
+              "target past the map refused (%s); without scl_point the params pass as given", at ? recs[0].params[0] : 0.0f,
+              at ? recs[0].params[1] : 0.0f, at ? recs[0].params[2] : 0.0f, err2.c_str());
+
+        // what is never a record
+        ob::Desc bad = d;
+        bad.type = ob::kMaxType + 1;
+        std::string e1, e2, e3, e4;
+        std::vector<sa1_set_record> rb;
+        bool b1 = ob::make_records(bad, hu, 1, rb, e1);
+        bad.type = 0;
+        bool b0 = ob::make_records(bad, hu, 1, rb, e4);
+        bad.type = 9;
+        bad.kinds = 0x200u;
+        bool b2 = ob::make_records(bad, hu, 1, rb, e2);
+        bad.kinds = 0;
+        bad.words_set = 0x8u;
+        bool b3 = ob::make_records(bad, hu, 1, rb, e3);
+        bad.words_set = 0;
+        bad.p[1] = std::nanf("");
+        std::string e5;
+        bool b5 = ob::make_records(bad, hu, 1, rb, e5);
+        CHECK(!b1 && !b0 && !b2 && !b3 && !b5 && ob::record_count(bad) == 0,
+              "refused: type %u (%s), type 0, kinds 0x200 (%s), a fourth word axis (%s), a parameter that is not finite",
+              (unsigned)(ob::kMaxType + 1), e1.c_str(), e2.c_str(), e3.c_str());
+
+        // the characters on every record of a ring group (a circle of 12: 2 records) and of a box
+        ob::Desc g;
+        g.type = SA1_OBJTYPE_O_GRING;
+        g.p[0] = 12.0f;
+        g.p[1] = 80.0f;
+        g.p[2] = 1.0f;
+        g.kinds = 0x4u;
+        std::vector<sa1_set_record> rg;
+        std::string eg;
+        bool gok = ob::make_records(g, hu, 12, rg, eg);
+        bool all_k = gok && rg.size() == 2 && rg[0].kinds == 0x4u && rg[1].kinds == 0x4u;
+        ob::Desc bx;
+        bx.type = SA1_OBJTYPE_ITEMBOX;
+        bx.p[0] = 3.0f;
+        bx.kinds = 0x80u;
+        std::vector<sa1_set_record> rbx;
+        bool bok = ob::make_records(bx, hu, 13, rbx, eg) && rbx.size() == 1 && rbx[0].kinds == 0x80u;
+        CHECK(all_k && bok, "kinds 0x4 on both records of a circle of 12, kinds 0x80 (Big) on an item box");
+
+        // the registry: a rocket's type change (21 -> 23) is an update; a ring group never changes type; BROKEN as USED
+        Recorder rec;
+        ob::Registry reg;
+        reg.hu_per_unit = hu;
+        reg.bind(&rec);
+        ob::Desc rk;
+        rk.type = 21;
+        rk.p[1] = 512.0f;
+        rk.scl_point = true;
+        uint32_t id = 0;
+        std::string er;
+        sa1_status s1 = reg.add(rk, 55, SA1_SET_STATE_PRESENT, rec, id, er);
+        ob::Desc hs = rk;
+        hs.type = 23;
+        hs.words_set = ob::kWordX;
+        hs.words[0] = 3;
+        size_t before = rec.calls.size();
+        sa1_status s2 = reg.update(id, hs, rec, er);
+        bool one_update = rec.calls.size() == before + 1 && rec.calls.back().what == "update" &&
+                          rec.calls.back().rec.type == 23 && reg.find(id) && reg.find(id)->desc.type == 23;
+        uint32_t gid = 0;
+        sa1_status s3 = reg.add(g, 56, SA1_SET_STATE_PRESENT, rec, gid, er);
+        ob::Desc g2 = rk;
+        sa1_status s4 = reg.update(gid, g2, rec, er);
+        ob::Desc cp;
+        cp.type = 14;                                   // O Save Point: BROKEN is its USED (lit)
+        uint32_t cid = 0;
+        sa1_status s5 = reg.add(cp, 57, SA1_SET_STATE_PRESENT, rec, cid, er);
+        std::string es;
+        sa1_status s6 = reg.set_state(cid, SA1_SET_STATE_PRESENT | SA1_SET_STATE_BROKEN, -1, 0, rec, es);
+        ob::Desc ring;
+        ring.type = SA1_OBJTYPE_RING;
+        uint32_t rid = 0;
+        reg.add(ring, 58, SA1_SET_STATE_PRESENT, rec, rid, er);
+        std::string es2;
+        sa1_status s7 = reg.set_state(rid, SA1_SET_STATE_PRESENT | SA1_SET_STATE_BROKEN, -1, 0, rec, es2);
+        CHECK(s1 == SA1_OK && s2 == SA1_OK && one_update && s3 == SA1_OK && s4 != SA1_OK && s5 == SA1_OK && s6 == SA1_OK &&
+                  s7 != SA1_OK,
+              "the registry: a Rocket H made Rocket HS (21 -> 23) by one update of its record; a ring group keeps its type "
+              "(%s); BROKEN (the catalogue's USED) taken for a checkpoint, still refused for a Ring (%s)",
+              s4 != SA1_OK ? "refused" : "changed", es2.c_str());
     }
 
     std::printf("\n%d checks, %d failed\n", g_checks, g_fail);

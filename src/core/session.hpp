@@ -232,6 +232,10 @@ const int32_t kStartRingsMax = 99;
 // 0.9.5: 16) and followers (99 of the egg + 8 + slack; libsa1 allows SA1_FOLLOWER_MAX 128 and 256 instances)
 const size_t kMaxCharacters = 128;
 const size_t kMaxFollowers = 112;
+// 1.0.0-beta2 (feature "cast" 1, Free Move: sadc docs/research/gsa1_100_photo.md 4.5): the drawing transform's uniform scale and the
+// largest offset (host units on each axis: far beyond any map's +-16384, never a float the GPU's transform cannot hold)
+const float kDrawScaleMin = 0.25f, kDrawScaleMax = 4.0f;
+const float kDrawOffsetMax = 65536.0f;
 
 // 0.9.3 (round 6a, 093-gsa1-super: sadc docs/research/gsa1_rounds_plan.md 11.3 / 14.1a, gsa1_090_plan.md 7.5; libsa1 API
 // 0.4 "Super Sonic"): what a create adds for Super Sonic (kind 8, SA1_CHAR_SUPER_SONIC) and for a Sonic who can turn Super
@@ -318,6 +322,23 @@ struct Character {
     // 0.9.3 (Super Sonic): the CreateExtra given to create() and the form after the last tick
     uint32_t create_extra = 0;         // CreateExtra::flags
     bool voiceless = false;            // 0.9.9f (a skin, set_voiceless): his voices stay out of the mixer, his sounds do not (voice_class)
+    // 1.0.0-beta2 (feature "cast" 1, photo mode's stepped frames: sadc docs/research/gsa1_100_photo.md 4.12, 8.2; set_silent): while on,
+    // the character's one-shot sounds and voices stay out of the mixer (counted in silent_dropped); a sound that lasts (Audio::sound_lasts:
+    // a KEEP cue or a looping tone), a stop and a jingle pass (silent_kept counts the lasting sounds kept). The events still reach Lua
+    bool silent = false;
+    uint64_t silent_dropped = 0, silent_kept = 0;
+    // 1.0.0-beta2 (feature "cast" 1, Free Move: photo 4.5, 8.2; set_draw_transform): a drawing transform applied by prepare_view to
+    // every position, normal and sprite / line it writes, the bounds of what it wrote kept beside it; presentation only, nothing of the
+    // game changes. About the drawn root of the render (r_pos): a turn by xform_yaw (radians, about host z), a uniform scale, then the
+    // offset (host units). Unset (xform_on false, the default and after a clear): prepare_view runs exactly as before, byte for byte
+    bool xform_on = false;
+    float xform_offset[3] = {0.0f, 0.0f, 0.0f};
+    float xform_yaw = 0.0f;
+    float xform_scale = 1.0f;
+    uint32_t xform_gen = 0;            // + 1 at every set or clear (a cached mesh of an older transform is stale)
+    uint32_t xform_vertices = 0;       // vertices the last prepare_view wrote with the transform (0: unset)
+    bool xform_bounds = false;         // xform_lo / _hi hold the box of the last prepare_view with the transform
+    float xform_lo[3] = {0.0f, 0.0f, 0.0f}, xform_hi[3] = {0.0f, 0.0f, 0.0f};   // host space, absolute (not relative to the view's origin)
     int32_t skin_slot = -1;            // 1.0.0-beta1: the worn skin's slot in libsa1 (its archive - SA1_ARCHIVE_SKIN_FIRST), -1: none or not known (WRAP_SKIN_TRAIL)
     uint64_t voices_muted = 0;
     bool super_given = false;          // CreateExtra::super_given
@@ -579,6 +600,14 @@ public:
     uint64_t board_tones_dropped() const { return board_tones_dropped_; }
     // 0.9.9f: a skin's voice setting (host deviation, metal099e.md D3); false: no such character
     bool set_voiceless(int32_t id, bool on);
+    // 1.0.0-beta2 (feature "cast" 1): the silent switch of photo mode's stepped frames (Character::silent; host deviation behind
+    // gsa1_photo_step_sounds 0); false: no such character
+    bool set_silent(int32_t id, bool on);
+    // 1.0.0-beta2 (feature "cast" 1): Free Move's drawing transform (Character::xform_*): offset host units, yaw radians, scale
+    // kDrawScaleMin..kDrawScaleMax (anything else, or a value that is not finite: false, nothing changes); an exact identity (0, 0, 0,
+    // 0, 1) clears it. clear_draw_transform: back to the untransformed drawing. false: no such character
+    bool set_draw_transform(int32_t id, const float offset[3], float yaw, float scale);
+    bool clear_draw_transform(int32_t id);
     int32_t create_puppet(int32_t kind, std::string &err);
     // 0.9.2a (sadc docs/research/gsa1_091b_itembox.md E2 with its review R.4.1): destroying a character also drops its
     // events still queued for poll_events (a removed or restarted character's fault, death or sounds never reach the next
@@ -745,6 +774,7 @@ private:
     uint64_t board_tones_dropped_ = 0;
     void whoosh_rule(const Character &c); // 0.9.4a: the character's rule as whoosh_ says (a super-capable one)
     uint64_t stale_events_dropped_ = 0;   // 0.9.2a, E2
+    bool xform_logged_ = false;           // 1.0.0-beta2 (feature "cast" 1): the transform's self-check line was written this session
     // 0.9.8: followers
     FollowerSet followers_;
     Pool pool_;

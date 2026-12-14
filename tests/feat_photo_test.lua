@@ -5,6 +5,25 @@
 -- FAILS on the frozen 0.9.9c (<addon/lua dir> = build/release_0.9.9c/addon/lua): GSA1.Photo does not exist; only P1 runs, and it pins what 0.9.9c's frames call.
 -- The numbers P1 .. P26 are photo099d.md section 11's; W: the world's freeze (answer 12); U: untouchable (answer 13); V: what 0.9.9d's verifier found.
 local tests, root = arg[1] or "tests", arg[2] or "addon/lua"
+-- 1.0.0-beta2 (C13, sadc docs/research/gsa1_100_photo.md 10; gsa1_100_b2.md 8.1 b2-cast): the whole test three times, each on a fresh mock: pass 1 as 0.9.9d's (the cast's switch on by default, a module
+-- without the cast), pass 2 with gsa1_photo_cast 0, pass 3 with the cast's module calls (tests/feat_cast_mock.lua) and the switch on. Every pass must hold
+if not PHOTO_TEST_PASS then
+    local src = host_read(tests .. "/feat_photo_test.lua")
+    local all = true
+    for pass = 1, 4 do      -- (1.0.0-beta2, lane b2-menu: pass 4 with the photo menu off, gsa1_photo_menu 0: C13 with the menu on and off)
+        PHOTO_TEST_PASS = pass
+        host_write(string.format("== pass %d of 4: %s\n", pass, pass == 1 and "the cast on, a module without it" or (pass == 2 and "gsa1_photo_cast 0" or (pass == 3 and "the cast on, with the cast's module calls" or "gsa1_photo_menu 0"))))
+        local fn, ferr = host_load(src, "feat_photo_test.lua")
+        local ok, r = false, ferr
+        if fn then ok, r = pcall(fn) end
+        if not (ok and r) then
+            all = false
+            host_write(string.format("== pass %d FAILED (%s)\n", pass, tostring(r)))
+        end
+    end
+    PHOTO_TEST_PASS = nil
+    return all
+end
 local M = host_load(host_read(tests .. "/lua_mock.lua"), "lua_mock.lua")()
 M.root = root
 local check, info = M.check, M.info
@@ -30,6 +49,10 @@ M.player.IsTyping = function() return typing end
 -- ---- the module, with followers (feat_follower_test.lua's model, smaller) --------------------------------------------------------------------
 local BATCHES = { { 0, 0, 0x20, 1, 0, 3, 0, 500, 1 }, { 0, 1, 0x20, 1, 0, 3, 0, 300, 1 }, { 0, 2, 0x860, 1, 0, 3, 0, 4, 1 } }     -- (the third: the game's round shadow)
 local G = M.module({ features = { follower = 2, board = 1, emote = 3, preview = 2, render = 1, interact = 1 }, host_camera = true, batches = function() return BATCHES end })
+if PHOTO_TEST_PASS == 3 then
+    local CM = host_load(host_read(tests .. "/feat_cast_mock.lua"), "feat_cast_mock.lua")()
+    CM.install(M, G)
+end
 local FM = { chars = {}, order = {}, ticks = 0 }
 function G.TextureArchives() return { { name = "SONIC", count = 28 } } end
 function G.FollowerKinds(out) out = out or {} out[0], out[2], out[3] = true, true, true return out end
@@ -145,6 +168,17 @@ GSA1.LoadModule()
 GSA1.World.state, GSA1.World.info = "applied", { min_z = -10000 }
 GSA1.worldMap, GSA1.worldInfo = game.GetMap(), { min_z = -10000 }
 GSA1.cv.prewarm:SetString("0")
+if PHOTO_TEST_PASS == 2 then
+    local c = GSA1.Cast and GSA1.Cast.cv and GSA1.Cast.cv.on
+    check(c ~= nil, "C13 pass 2: gsa1_photo_cast exists")
+    if c then c:SetString("0") end
+elseif PHOTO_TEST_PASS == 4 then
+    local c = GSA1.PhotoMenu and GSA1.PhotoMenu.cv and GSA1.PhotoMenu.cv.menu
+    check(c ~= nil, "C13 pass 4: gsa1_photo_menu exists")
+    if c then c:SetString("0") end
+elseif PHOTO_TEST_PASS == 3 then
+    check(GSA1.HasFeature("cast", 1) and GSA1.Cast and GSA1.Cast.HaveModule and GSA1.Cast.HaveModule(), "C13 pass 3: the cast's module calls are there")
+end
 strings[GSA1.NET_ACTIVE or "?"], strings[GSA1.NET_STATE or "?"] = true, true
 local SPY, SPY_ON = {}, false
 for k, v in pairs(gsa1) do
@@ -724,11 +758,31 @@ do
     local fov2, roll2 = P.cam.fov, P.cam.ang.r
     M.run_hook("InputMouseApply", cmdo, 100, 100, Angle())
     check(P.cam.fov ~= fov2 and P.cam.ang.r ~= roll2, "P11 right mouse held: zooms and tilts (%.2f, %.2f)", P.cam.fov, P.cam.ang.r)
+    -- 1.0.0-beta2 (photo 4.2, 4.11.1; lane b2-menu): R is the photo menu's key in photo mode, and the reset is the menu's Camera page; with gsa1_photo_menu 0 R resets as in 0.9.9d (C13)
+    local PMn = GSA1.PhotoMenu
+    local menu_on = PMn ~= nil and PMn.ResetCamera ~= nil and PMn.cv ~= nil and PMn.cv.menu ~= nil and PMn.cv.menu:GetBool()
+    local fov3, roll3 = P.cam.fov, P.cam.ang.r
     held.buttons = IN_RELOAD
     hook_frame()
     held.buttons = 0
     hook_frame()
-    check(P.cam.fov == P.cam.fov0 and P.cam.ang.r == 0, "P11 R: the field of view back, no tilt (%.2f, %.2f)", P.cam.fov, P.cam.ang.r)
+    if menu_on then
+        check(P.cam.fov == fov3 and P.cam.ang.r == roll3 and P.cam.fov ~= P.cam.fov0, "P11 R with the photo menu on: no reset (R opens the menu; %.2f, %.2f)", P.cam.fov, P.cam.ang.r)
+        check(PMn.ResetCamera() == true and P.cam.fov == P.cam.fov0 and P.cam.ang.r == 0, "P11 the menu's Camera page, Reset zoom and tilt: the field of view back, no tilt (%.2f, %.2f)", P.cam.fov, P.cam.ang.r)
+        RunConsoleCommand("gsa1_photo_menu", "0")
+        held.buttons = IN_ATTACK2
+        hook_frame()
+        M.run_hook("InputMouseApply", cmdo, 100, 100, Angle())
+        local fov4 = P.cam.fov
+        held.buttons = IN_RELOAD
+        hook_frame()
+        held.buttons = 0
+        hook_frame()
+        check(fov4 ~= P.cam.fov0 and P.cam.fov == P.cam.fov0 and P.cam.ang.r == 0, "P11 R with gsa1_photo_menu 0: the field of view back, no tilt, as 0.9.9d (%.2f, %.2f)", P.cam.fov, P.cam.ang.r)
+        RunConsoleCommand("gsa1_photo_menu", "1")
+    else
+        check(P.cam.fov == P.cam.fov0 and P.cam.ang.r == 0, "P11 R: the field of view back, no tilt (%.2f, %.2f)", P.cam.fov, P.cam.ang.r)
+    end
     -- P12 a view entity
     P.cam.pos:SetUnpacked(5, 6, 7)
     PLY.view_entity = { removed = false }

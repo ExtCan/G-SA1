@@ -321,20 +321,53 @@ W.MOUSE_LEFT, W.MOUSE_RIGHT = 107, 108
 W.COLOURS = {
     sonic = { 35, 110, 255 }, tails = { 250, 150, 30 }, knuckles = { 230, 45, 45 }, amy = { 245, 110, 180 },
     gamma = { 150, 160, 175 }, big = { 150, 90, 220 }, supersonic = { 255, 196, 40 }, supersonic_general = { 255, 196, 40 },
+    -- 1.0.0-beta2 (emotes_ev.md 16.2.3): Dr. Eggman's red coat, Tikal's orange (G-SA1's own choice of shades)
+    eggman = { 205, 45, 40 }, tikal = { 240, 135, 80 },
 }
 -- (1.0.0, sadc docs/research/gsa1_100_select.md 4.1: a skin's colour is its registry entry's char_color, feat/sh_skins.lua)
 for _, id in ipairs(GSA1.Skins and GSA1.Skins.ORDER or {}) do
     local r, g, b = GSA1.Skins.ColorOf(GSA1.Skins.SKINS[id])
     if r then W.COLOURS[id] = { r, g, b } end
 end
--- (0.9.9: Dr. Eggman, Tikal and "?" have no wheel: nowheel, sh_config.lua)
+-- (0.9.9: Dr. Eggman, Tikal and "?" have no wheel: nowheel, sh_config.lua.) 1.0.0-beta2 (emotes_ev.md 16.2.3; the owner's answer
+-- 10): an entry with wheelIfListed (Dr. Eggman, Tikal) has a wheel when the module lists its animations: on the client W.IsListed
+-- (feat/cl_wheel.lua: gsa1.EmoteList of its kind is not empty), on the server (no module) always; the "?" keeps nowheel
+function W.HasWheelDef(c, name)
+    if type(c) ~= "table" then return false end
+    if not c.nowheel then return true end
+    if not c.wheelIfListed then return false end
+    if CLIENT and W.IsListed then return W.IsListed(name or c.name) == true end
+    return not CLIENT
+end
+function W.HasWheel(name)
+    return W.HasWheelDef(W.EntryOf(name), name)
+end
 function W.Entries()
     local out = {}
     for _, c in ipairs(GSA1.CHARACTERS or {}) do
-        if not c.nowheel then out[#out + 1] = c end
+        if W.HasWheelDef(c, c.name) then out[#out + 1] = c end
     end
     return out
 end
+-- the entries the wheel file may hold (1.0.0-beta2): every one with a wheel or one if listed, so a session in which the module
+-- lists nothing for Dr. Eggman (an older module, no disc yet) never drops his slots from the file
+function W.FileEntries()
+    local out = {}
+    for _, c in ipairs(GSA1.CHARACTERS or {}) do
+        if not c.nowheel or c.wheelIfListed then out[#out + 1] = c end
+    end
+    return out
+end
+-- why an entry of wheelIfListed has no wheel now (nil: it has one, or it never has one)
+function W.NoWheelText(name)
+    local c = W.EntryOf(name)
+    if not (c and c.nowheel and c.wheelIfListed) or W.HasWheel(name) then return nil end
+    return string.format("%s has no emote wheel yet: the module lists none of %s animations (an older G-SA1 module or libsa1, "
+        .. "the disc not loaded yet, or this build's check of their pace and welds, L7, not passed)", c.title or name,
+        c.kind == 4 and "her" or "his")
+end
+-- the faces' reason on the wheel's page (1.0.0-beta2, emotes_ev.md 16.2.3 item 3)
+W.NO_FACE_WHY = { eggman = "Dr. Eggman has no faces in the game's code", tikal = "Tikal's faces are not in libsa1 yet" }
 function W.EntryOf(name)
     for _, c in ipairs(GSA1.CHARACTERS or {}) do
         if c.name == name then return c end
@@ -382,6 +415,17 @@ W.DEFAULTS = {
         d("a133", "ss_move2"), d("a3", "s_wait3"), d("a5", "s_wait_a1"), d("a81", "s_furatsuki0") },
 }
 W.DEFAULTS.supersonic_general = W.DEFAULTS.supersonic
+-- 1.0.0-beta2 (emotes_ev.md 16.12 Q1, the default, and master 25a): Dr. Eggman's standing, walking, jogging, braking and turning
+-- round, then his laugh, success gesture and double arm sweep (the three extras, found by name); Tikal's standing, running,
+-- ducking and her fourth move, then four of her cutscene animations that stay on the spot and do not lie down (libsa1's EVENT
+-- entries 1, 2, 7 and 35: no SA1_EMOTE_F_ROOT_MOVES, F_LIFTED or F_RESTS_ON, no lift). No faces (W.NO_FACE_WHY). Names from
+-- libsa1's catalogue (src/sa1_emote_names.c, src/sa1_emote_events.c: the motions' file names)
+W.DEFAULTS.eggman = {
+    d("a0", "g_g0001_eggman"), d("a4", "g_g0002_eggman"), d("a6", "g_g0003_eggman"), d("a15", "g_g0004_eggman"),
+    d("a16", "g_g0005_eggman"), d("x", "g_g0006_eggman"), d("x", "g_g0007_eggman"), d("x", "g_g0008_eggman") }
+W.DEFAULTS.tikal = {
+    d("a0", "ti_wait"), d("a1", "ti_walk"), d("a6", "ti_dame"), d("a8", "(no label) TIKAL_PROG_0CB356C0"),
+    d("e1", "ev0022_2"), d("e2", "ev0022_3"), d("e7", "ev0068_1"), d("e35", "ev00fe_3") }
 -- 0.9.9f: Metal Sonic plays Sonic's rows (sadc docs/research/metal099e.md 4.6); he has no face, so none of the faces
 do
     local own = { }
@@ -483,6 +527,8 @@ W.HEADER = {
     "#   entry    a GSA1.CHARACTERS name: sonic tails knuckles amy gamma big supersonic supersonic_general",
     "#   page     1-4 and slot 1-8 (1 = up, then clockwise); page 0 slot 0 = the centre (its body is always \"-\")",
     "#   body     a<row> (an action row) | x<extra> (an extra motion) | e<n> (a cutscene animation, G-SA1 1.0.0) | stop | -",
+    "#            | file (an animation file, G-SA1 1.0.0-beta2: the name column is the file's name in its character's",
+    "#            folder garrysmod/data/gsa1/anims/<folder>/; a file not there is kept and shown as \"missing: <name>\")",
     "#   name     the body's internal name (\"-\" for stop / -): the key is used while its entry has this name, else the name",
     "#            finds the entry again (a renumbered row; names are not unique, so never the name alone); a name found",
     "#            nowhere is kept in the file and shown as \"missing: <name>\"",
@@ -494,7 +540,7 @@ W.HEADER = {
 
 local function valid_body(b)
     return b == "-" or b == "stop" or b == "x" or string.match(b, "^a%d+$") ~= nil or string.match(b, "^x%d+$") ~= nil or
-        string.match(b, "^e%d+$") ~= nil
+        string.match(b, "^e%d+$") ~= nil or b == "file"        -- (1.0.0-beta2: an animation file, W.IsFile)
 end
 
 -- text -> wheels { [entry] = wheel }, bad lines (count), notes { "line 7: ..." }
@@ -579,7 +625,7 @@ function W.Serialize(wheels)
     local lines = {}
     for _, l in ipairs(W.HEADER) do lines[#lines + 1] = l end
     lines[#lines + 1] = "version\t1"
-    for _, c in ipairs(W.Entries()) do
+    for _, c in ipairs(W.FileEntries()) do       -- (1.0.0-beta2: never drops a wheel the module does not list now)
         local w = wheels and wheels[c.name]
         if w then
             for p = 1, W.PAGES do
@@ -606,7 +652,7 @@ end
 -- the read-only mirror for the session log: "sonic 9/33; big 9/33" (the edited entries), "" when none
 function W.MirrorString(wheels)
     local out = {}
-    for _, c in ipairs(W.Entries()) do
+    for _, c in ipairs(W.FileEntries()) do
         local w = wheels and wheels[c.name]
         if w then out[#out + 1] = string.format("%s %d/33", c.name, W.UsedCount(w)) end
     end
@@ -639,6 +685,8 @@ W.OLD_NAMES = { k_kimepose0 = "k_panch0" }
 -- is nowhere. A body without a name (an old line, a hand edit) goes by its key.
 function W.Resolve(list, body, name)
     if not body or body == "-" or body == "stop" then return nil end
+    -- 1.0.0-beta2: an animation file is never looked up in the catalogue (not even by its name): feat/cl_wheel.lua W.FileEntry
+    if body == "file" then return nil, "file" end
     list = W.Index(list)
     if not list then return nil, "no list" end
     local named = name ~= nil and name ~= "" and name ~= "-"
@@ -788,3 +836,98 @@ function W.EvWait(w, now, ready)
     if t >= W.EV_WAIT then return "late", false end
     return "wait", t >= W.EV_SHOW
 end
+
+-- the animation files on the wheel (G-SA1 1.0.0-beta2; sadc docs/research/gsa1_100_b2.md M-5, gsa1_100_photo.md 6.5, 6.6,
+-- 6.8 with RX.13) --------------------------------------------------------------------------------------------------------------
+-- A slot { body = "file", name = "<the file's name>" } holds an animation file of its character's folder
+-- garrysmod/data/gsa1/anims/<W.AnimFolder(entry)>/ (a .saanim file, or a made pose .saanim.dat). The file keeps the slot as
+-- written (the name column is the file's name; W.Parse / W.Serialize change nothing), a file that is not there is kept and
+-- shown as "missing: <name>". Reading and playing the files is the feature that fills feat/cl_wheel.lua's W.FileBody (photo
+-- mode's cast, feat/cl_anims.lua): this file has only the names.
+function W.IsFile(slot)
+    return slot ~= nil and slot.body == "file"
+end
+-- the folder of an entry's files (photo 6.5): its kind's; both Super Sonics and every skin of Sonic use "sonic"
+W.ANIM_FOLDERS = { [0] = "sonic", [1] = "eggman", [2] = "tails", [3] = "knuckles", [4] = "tikal", [5] = "amy", [6] = "gamma",
+                   [7] = "big", [8] = "sonic" }
+function W.AnimFolder(entry)
+    local kind = W.KindForm(entry)
+    return kind and W.ANIM_FOLDERS[kind] or nil
+end
+-- a file's name as the wheel shows it: without ".saanim" / ".saanim.dat"
+function W.FileTitle(name)
+    name = tostring(name or "")
+    local t = string.match(name, "^(.+)%.saanim%.dat$") or string.match(name, "^(.+)%.saanim$")
+    return t or name
+end
+-- a name that may be looked up among a folder's file.Find names (RX.13: never joined into a path; a name with a path
+-- character, "..", a control character or a tab, or longer than 96 characters, matches nothing and shows "missing")
+W.FILE_NAME_MAX = 96
+function W.FileNameSafe(name)
+    if type(name) ~= "string" or name == "" or #name > W.FILE_NAME_MAX then return false end
+    if string.find(name, "[%c/\\:]") or string.find(name, "..", 1, true) then return false end
+    return string.match(name, "%.saanim$") ~= nil or string.match(name, "%.saanim%.dat$") ~= nil
+end
+
+-- the cutscenes' lines (G-SA1 1.0.0-beta2; sadc docs/research/emotes_ev.md 16.3.3, 16.3.6 with RY.7; the owner's answer 11: a
+-- cutscene's line as a hint in the Cutscene list) ---------------------------------------------------------------------------
+-- The pure parts: the words, the labels, which line sits beside an animation, the reading's counts. The lines themselves come
+-- from the owner's disc through the module (feature "emote" 5: gsa1.EmoteLinesLoad / EmoteLines / EmoteLine) and live only in
+-- feat/cl_wheel.lua's W.evLines (memory; never a file, the log, the clipboard, a picture or a network message).
+W.LINES_NEEDS = { feature = "emote", version = 5, module = "1.0.0-beta2" }
+-- gsa1_wheel_ev_lines: 0 off, else the game's language numbers (Japanese, 0 in the game, is not offered)
+W.LINE_LANGUAGES = { { 0, "Off" }, { 1, "English" }, { 2, "French" }, { 3, "Spanish" }, { 4, "German" } }
+function W.LanguageName(n)
+    for _, l in ipairs(W.LINE_LANGUAGES) do
+        if l[1] == tonumber(n) then return l[2] end
+    end
+    return "Off"
+end
+-- how a line sits beside an animation (libsa1's SA1_LINE_*: 0 none)
+W.LINE_HOW = { [1] = "said as it starts", [2] = "said next", [3] = "said before it", [4] = "the cutscene's first line" }
+-- the Cutscene list's label with the short form of the cutscene's first line: EV0003 - Sonic's story - with Tails (4) - "..."
+function W.EvLabelLine(label, short)
+    if type(short) ~= "string" or short == "" then return label end
+    return label .. ' - "' .. short .. '"'
+end
+-- the line beside cutscene animation e in cutscene ev (nil or its home: e.line / e.line_how; another one of e.events:
+-- e.lines_by_event[ev]): line number (-1 none), how (W.LINE_HOW's number; 0 none)
+function W.LineOf(e, ev)
+    if type(e) ~= "table" then return -1, 0 end
+    ev = tonumber(ev)
+    if ev ~= nil and ev ~= tonumber(e.event) then
+        local t = type(e.lines_by_event) == "table" and e.lines_by_event[ev] or nil
+        if type(t) ~= "table" then return -1, 0 end
+        return tonumber(t.line) or -1, tonumber(t.how) or 0
+    end
+    return tonumber(e.line) or -1, tonumber(e.line_how) or 0
+end
+-- the reading of a character's cutscenes: R = { events = { ev, ... }, state = { [ev] = "pending" | "read" | "none" | a code } }
+-- -> read, with lines (every one but "none"), pending, refused { "EV0012 (bad_disc)", ... }
+function W.LinesCount(R)
+    local read, with, pending, refused = 0, 0, 0, {}
+    for _, ev in ipairs(R and R.events or {}) do
+        local st = R.state and R.state[ev]
+        if st ~= "none" then with = with + 1 end
+        if st == "read" then
+            read = read + 1
+        elseif st == "pending" or st == nil then
+            pending = pending + 1
+        elseif st ~= "none" then
+            refused[#refused + 1] = string.format("%s (%s)", W.EvName(ev), tostring(st))
+        end
+    end
+    return read, with, pending, refused
+end
+-- the page's status: "dialogue lines: 41 of 68 cutscenes read"
+function W.LinesStatusText(R)
+    local read, with, pending = W.LinesCount(R)
+    return string.format("dialogue lines: %d of %d cutscenes read%s", read, with, pending > 0 and " (reading)" or "")
+end
+-- the session log's self-check line (numbers and the cutscenes' numbers only: never a line)
+function W.LinesSelfCheck(title, language, R, dropped)
+    local read, with, _, refused = W.LinesCount(R)
+    return string.format("cutscene lines: %d of %d cutscenes read for %s (%s), %d bytes dropped%s", read, with, tostring(title),
+        W.LanguageName(language), tonumber(dropped) or 0, #refused > 0 and ("; refused: " .. table.concat(refused, ", ")) or "")
+end
+

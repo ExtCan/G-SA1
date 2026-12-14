@@ -223,13 +223,21 @@ int main(int argc, char **argv)
         fns = fns && g.tab->field(f).type == Type::Function;
     }
     Val ferr = g.type == Type::Table ? g.tab->field("FEATURE_ERRORS") : Val();
-#if defined(SA1_PREVIEW_BOARD)
+#if defined(SA1_PREVIEW_BOARD) && defined(SA1_API_SET_CATALOGUE)
+    const double want_preview = 3.0;    // 1.0.0-beta2: PreviewAdd's raw words wx / wy / wz (bind_preview.cpp)
+#elif defined(SA1_PREVIEW_BOARD)
     const double want_preview = 2.0;    // 0.9.5: the board model
 #else
     const double want_preview = 1.0;
 #endif
+#if defined(SA1_API_SET_CATALOGUE)
+    const double want_objects = 4.0;    // 1.0.0-beta2: the SET catalogue (bind_objects.cpp)
+#else
+    const double want_objects = 3.0;
+#endif
     CHECK(fns && feats.type == Type::Table && feats.tab->field("preview").num == want_preview &&
-              feats.tab->field("objects").num == 3 && ferr.type == Type::Table && ferr.tab->n.empty() && L.st.empty(),
+              feats.tab->field("objects").num == want_objects && ferr.type == Type::Table && ferr.tab->n.empty() &&
+              L.st.empty(),
           "gsa1.FEATURES.preview = %g, objects = %g; the twelve Preview functions and SetLive registered, no clash",
           feats.type == Type::Table ? feats.tab->field("preview").num : -1.0,
           feats.type == Type::Table ? feats.tab->field("objects").num : -1.0);
@@ -310,12 +318,27 @@ int main(int argc, char **argv)
               "outer; settle %g / %g / %g / %g steps (libsa1's measurement: 0 / 0 / 47 / 23)", f(1, "settle").num,
               f(2, "settle").num, f(3, "settle").num, f(4, "settle").num);
 #if defined(SA1_PREVIEW_BOARD)
-        // 0.9.5: the board model (not a SET type) at [0x100]
+        // 0.9.5: the board model (not a SET type) at [0x100]; 1.0.0-beta2 (libsa1's SA1_API_SET_CATALOGUE): the catalogue's
+        // SET types are listed from [5] on, each at its own number, and the board model is never among them
+#if defined(SA1_API_SET_CATALOGUE)
+        int set_types = 0;
+        bool apart = true;
+        for (int t = 5; t <= 64; t++) {
+            Val e = ty.tab->at(t);
+            if (e.type == Type::Nil) continue;
+            set_types++;
+            apart = apart && e.type == Type::Table && e.tab->field("type").num == t;
+        }
+        const std::string at5 = gsa1::format("[5..64]: %d SET types, each at its own number, not the board", set_types);
+#else
+        const bool apart = ty.tab->at(5).type == Type::Nil;
+        const std::string at5 = "nothing at [5]";
+#endif
         CHECK(P.tab->field("BOARD").num == SA1_PREVIEW_BOARD && f((int)SA1_PREVIEW_BOARD, "type").num == SA1_PREVIEW_BOARD &&
                   f((int)SA1_PREVIEW_BOARD, "rotation").num == SA1_PREVIEW_ROT_OUTER &&
-                  f((int)SA1_PREVIEW_BOARD, "settle").num == 0 && ty.tab->at(5).type == Type::Nil,
-              "0.9.5: gsa1.PREVIEW.BOARD = 0x%X; PreviewTypes[0x100]: rotation ROT_OUTER, settle 0, available %s; nothing "
-              "at [5]", (unsigned)SA1_PREVIEW_BOARD, f((int)SA1_PREVIEW_BOARD, "available").b ? "true" : "false");
+                  f((int)SA1_PREVIEW_BOARD, "settle").num == 0 && apart,
+              "0.9.5: gsa1.PREVIEW.BOARD = 0x%X; PreviewTypes[0x100]: rotation ROT_OUTER, settle 0, available %s; %s",
+              (unsigned)SA1_PREVIEW_BOARD, f((int)SA1_PREVIEW_BOARD, "available").b ? "true" : "false", at5.c_str());
 #endif
     }
 #if defined(SA1_PREVIEW_BOARD)

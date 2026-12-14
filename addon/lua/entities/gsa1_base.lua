@@ -1,6 +1,9 @@
 -- G-SA1 object base (round 0.9.4; sadc docs/research/gsa1_094_plan.md 6.5 task 1, v1_arch.md 4.2 / 4.5 with its review):
 -- the base of the G-SA1 game objects (gsa1_obj_ring, gsa1_obj_ring_line, gsa1_obj_ring_circle, gsa1_obj_itembox,
 -- gsa1_obj_itembox_air; 0.9.5's Board On / Off boxes and 1.0's objects reuse it). Not spawnable itself.
+-- 1.0.0-beta2: the classes of feat/sh_objects.lua's O.ROWS (springs, panels, the invisible volumes, checkpoints,
+-- switches, hazards, rockets) are a few lines each: this base makes their NetworkVars from O.CLASS_VARS, and every object
+-- has Kinds (Int 31: the characters whose worlds run it).
 --
 -- An object entity is a place: the game's own code runs the ring or the box in every character's world (feat/
 -- cl_objects.lua hands the place to the module), so the entity draws nothing of the game - only an outline while you
@@ -44,10 +47,19 @@ function ENT:SetupDataTables()
     self:NetworkVar("Float", 0, "RespawnAfter", { KeyName = "respawnafter",
         Edit = { type = "Float", order = 50, min = 0, max = 600, title = "Respawn after (s, 0 = never)" } })
     self:NetworkVar("Float", 1, "RespawnAt")        -- CurTime of the respawn (0: none due)
-    if self.GSA1Vars then self:GSA1Vars() end
+    -- 1.0.0-beta2 (sadc docs/research/gsa1_100_set.md 11.3, frozen): which characters' worlds run it, a mask of
+    -- 1 << SA1_CHAR_* (0 = all; right-click > Characters; a SET file's kinds=)
+    self:NetworkVar("Int", 31, "Kinds", { KeyName = "kinds" })
+    local O = GSA1 and GSA1.Objects
+    if self.GSA1Vars then
+        self:GSA1Vars()
+    elseif O and O.MakeRowVars then
+        -- 1.0.0-beta2: a class of feat/sh_objects.lua's O.ROWS gets its NetworkVars from O.CLASS_VARS (its file names
+        -- only the class)
+        O.MakeRowVars(self)
+    end
     -- a change of any of them: the client puts it into its worlds at once (feat/cl_objects.lua), the server re-makes the
     -- hull when the layout changed (feat/sv_objects.lua)
-    local O = GSA1 and GSA1.Objects
     if O and O.OnVarChanged and self.NetworkVarNotify and self.GetNetworkVars then
         for name in pairs(self:GetNetworkVars() or {}) do
             self:NetworkVarNotify(name, O.OnVarChanged)

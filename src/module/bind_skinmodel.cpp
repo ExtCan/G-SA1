@@ -2,6 +2,9 @@
 // 3.7's pictures): the Lua side of libsa1's sa1_skin_check / sa1_skin_preload / sa1_skin_release / sa1_skin_pictures / sa1_skin_pictures_selftest /
 // sa1_character_skin_frame. Features gsa1.FEATURES.skin_file = 1 and skin_pics = 1. The owner's answers 31-42 (rounds plan 14.1bp, 14.1br): beta 1b draws a
 // custom skin's plain parts only (Super Sonic, upgrade pieces, the aura file and the quills are beta 1c: their numbers are reported as libsa1 gives them).
+// 1.0.0-beta2 (beta 1c's part, lane b2-1c-gsa1; sadc build/research/plan100b2/1c D-1c-8): with libsa1's SA1_API_SKIN_SUPER the linked libsa1 draws a file
+// skin's Super body and ball, upgrade pieces, aura file and quills: gsa1.FEATURES.skin_file = 2 and gsa1.SKIN_FILE.SUPER = 1 (the addon's rows and
+// GSA1.Skins.TurnsSuper need them); the description's super_glow_r, _g, _b (the owner's answer 52) reach sa1_skin_file_desc.super_glow_rgb (read_desc).
 //   gsa1.SkinCheck(desc)    -> ok, report      parse, tell the roles and the picture sets; nothing kept, no slot taken, no picture decoded
 //   gsa1.SkinPreload(desc)  -> ok, report      load (or find) the skin, decode its pictures into archive 64 + slot (report.slot, archive, generation)
 //   gsa1.SkinRelease(id)    -> true | false, message, code      a file skin nothing wears: its slot, archive and memory freed
@@ -517,6 +520,24 @@ bool read_desc(ILuaBase *L, gsa1::skinargs::SkinArgs &a, int &ret)
         ret = push_false_msg(L, "not a file skin's description (source = \"file\")", "bad_argument");
         return false;
     }
+#if defined(SA1_API_SKIN_SUPER)
+    // 1.0.0-beta2 (the owner's answer 52, rounds plan 14.1bu): skin.ini super_glow, the glow's colour while the skin is Super, as super_glow_r, _g, _b, each
+    // 0 to 1 (feat/cl_skinsfile.lua's desc_with sends them at the check and the first use; absent or all 0: the Super form's own glow). skin_args.hpp (no
+    // lane's file this round) reads the rest of the description; these three go here into the file description's field, which libsa1 reads at the load
+    // (sa1_skin_file_desc.super_glow_rgb, when struct_size covers it: SkinArgs sets struct_size to this libsa1.h's size and zeroes the struct first)
+    {
+        static const char *const k[3] = {"super_glow_r", "super_glow_g", "super_glow_b"};
+        double sg[3] = {0.0, 0.0, 0.0};
+        for (int i = 0; i < 3; i++) {
+            gsa1::skinargs::get_number(L, absidx(L, 1), k[i], sg[i]);
+            if (!(sg[i] >= 0.0 && sg[i] <= 1.0)) {
+                ret = push_false_msg(L, "extras.skin: super_glow_r, super_glow_g, super_glow_b: 0 to 1", "bad_argument");
+                return false;
+            }
+        }
+        for (int i = 0; i < 3; i++) a.fd.super_glow_rgb[i] = (float)sg[i];
+    }
+#endif
     return true;
 }
 
@@ -1190,13 +1211,25 @@ void skinfile_open(ILuaBase *L, int g)
     raw_num(L, c, "PIC_TOTAL_MAX", SA1_SKIN_PIC_TOTAL_MAX);
     raw_num(L, c, "PIC_SOURCES_MAX", SA1_SKIN_PIC_SOURCES_MAX);
     raw_num(L, c, "SRC_INFO_MAX", SA1_SKIN_SRC_INFO_MAX);
+#if defined(SA1_API_SKIN_SUPER)
+    // 1.0.0-beta2 (D-1c-8): the linked libsa1 draws a file skin's Super body and ball, upgrade pieces, aura file and quills, and reads super_glow
+    raw_num(L, c, "SUPER", 1);
+#endif
     L->RawSet(g);
 }
+
+// the feature's version: 2 when the linked libsa1 draws beta 1c's parts (SA1_API_SKIN_SUPER), else beta 1b's 1
+#if defined(SA1_API_SKIN_SUPER)
+constexpr int kSkinFileVersion = 2;
+#else
+constexpr int kSkinFileVersion = 1;
+#endif
 
 }  // namespace
 
 // skin_file 1 (1.0.0-beta1b): SkinCheck, SkinPreload, SkinRelease, SkinFrame, SkinState, SkinHeld, TextureNames, gsa1.SKIN_FILE
-GSA1_FEATURE(skin_file, 1, k_skinfile_fns, skinfile_open, nullptr, gsa1::kCloseDefault);
+// skin_file 2 (1.0.0-beta2, with libsa1's SA1_API_SKIN_SUPER): the same functions; gsa1.SKIN_FILE.SUPER = 1; the description's super_glow_r, _g, _b
+GSA1_FEATURE(skin_file, kSkinFileVersion, k_skinfile_fns, skinfile_open, nullptr, gsa1::kCloseDefault);
 // skin_pics 1 (1.0.0-beta1b): SkinPictures, SkinPicSelfTest
 GSA1_FEATURE(skin_pics, 1, k_skinpics_fns, nullptr, nullptr, gsa1::kCloseDefault);
 // skin_async 1 (1.0.0-beta1b2): SkinCheckStart, SkinCheckPoll, SkinCheckDrop, SkinCheckState (the check on its own thread and context; closed first,

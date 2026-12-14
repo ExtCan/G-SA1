@@ -19,7 +19,8 @@
 //       ("s_kimepose0"; names are NOT unique: the stand rows), label: the SA Tools label, class:
 //       gsa1.EMOTE.CLASS_*, group: its word ("stand", "idle", "pose", ...), frames, play: "loop" / "once" / "hold", flags:
 //       gsa1.EMOTE.F_*, dup: the list position (1-based) of the first entry with the same drawn object and motion (0:
-//       none), dup_key its key. Eggman / Tikal: {n = 0}. code "not_ready" before the disc is loaded, "bad_argument".
+//       none), dup_key its key. Eggman / Tikal: {n = 0} before libsa1 0.7's step E (G-SA1 1.0.0-beta2: their rows, extras and
+//       cutscene animations, emotes_ev.md 16.2.3). code "not_ready" before the disc is loaded, "bad_argument".
 //   gsa1.Emote(id, key [, flags [, speed]]) -> true | nil, reason, code
 //       sa1_character_emote with one item, SA1_EMOTE_CHAIN (a once row plays the game's own follow-up chain), link -1 (8
 //       blend frames); speed (version 3, round 0.9.4e: the wheel's play rate, the slot's x gsa1_wheel_speed): the item's
@@ -63,9 +64,37 @@
 //       character option 10 G-SA1 sets from gsa1_wheel_ev_lift with gsa1.SetCharacterOption where the module has it)
 //   The loader is drained (queued loads dropped, the running one waited for) at gsa1.Shutdown and at the module's close,
 //   before the session unloads the disc (libsa1.h: never beside sa1_unload_disc / sa1_shutdown).
+// Version 5 (G-SA1 1.0.0-beta2, libsa1's SA1_API_EMOTE_LINES; sadc docs/research/emotes_ev.md 16.3.5-16.3.7, gsa1_100_b2.md 4.2
+// b2-wheel; the owner's answer 11, a cutscene's line as a hint in the Cutscene list): the cutscenes' subtitle lines, read from
+// the owner's disc while G-SA1 runs and kept in memory only (libsa1's cache, freed with the disc). The module writes no line
+// anywhere (no log, no file, no message); it hands them to Lua, which shows them on the Emote wheel page and keeps them in a
+// table cleared at the map's end (feat/cl_wheel.lua W.evLines).
+//   gsa1.EmoteLinesLoad(event) -> true | nil, message, code   queues the load of cutscene `event` (3 = EV0003) on the
+//       module's own lines loader thread and returns at once; true also when loaded or queued already; code "bad_argument",
+//       "not_ready" (no disc), "not_found" (the cutscene has no lines: known from the catalogue), "bad_disc" (its file is not
+//       the US 1.005 disc's: kept until the disc unloads, the reason in plain words), "limit" (1024 waiting), "unsupported"
+//   gsa1.EmoteLines(event) -> count | nil, message, code   its lines a language once loaded; code "not_loaded" (not yet: ask
+//       again), "not_found", "bad_disc", "not_ready", "bad_argument", "unsupported", "error"
+//   gsa1.EmoteLine(event, language, i) -> full, short | nil, message, code   line i (0 = the cutscene's first) in language
+//       gsa1.EMOTE.LINES_ENGLISH (1) / _FRENCH / _SPANISH / _GERMAN (4) as UTF-8: full with "\n" between the game's rows;
+//       short: the rows joined by a space, at most gsa1.EMOTE.LINE_SHORT_MAX (28) characters, cut at a word end with "..."
+//       (U+2026) when longer. Japanese (0) is not offered: "bad_argument"; the errors of EmoteLines
+//   gsa1.EmoteLinesInfo(event) -> {status, lines, bytes, dropped = {[1] .. [4]}, why} | nil, message, code   what is known:
+//       status "loaded" / "not_loaded" / "none" (no lines) / "bad_disc" / "error", lines (the catalogue's count), bytes (held),
+//       dropped (bytes per language no public table maps, once loaded), why (a kept failure in plain words, never a line)
+//   EmoteList rows of source SOURCE_EVENT gain line (the line beside the animation in its home cutscene, -1 none), line_how
+//       (gsa1.EMOTE.LINE_NONE 0, LINE_AS_STARTS 1, LINE_NEXT 2, LINE_BEFORE 3, LINE_FIRST 4) and lines_by_event ({[event] =
+//       {line, how}} for every cutscene in events): libsa1's catalogue, no disc read
+//   gsa1.EMOTE.LINES_ENGLISH .. LINES_GERMAN, LINE_NONE .. LINE_FIRST, LINE_SHORT_MAX
+//   The lines loader is drained with the cutscene loader (gsa1.Shutdown, the module's close).
+#include <condition_variable>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "GarrysMod/Lua/Interface.h"
@@ -215,6 +244,32 @@ GSA1_FN(gsa1_emote_EmoteList)
                 LUA->RawSet(et);
             }
             LUA->Pop();
+#if defined(SA1_API_EMOTE_LINES)
+            // version 5 (1.0.0-beta2): the line beside it in its home cutscene and in each cutscene that plays it (the catalogue)
+            {
+                int32_t ln = -1;
+                uint32_t how = SA1_LINE_NONE;
+                if (sa1_emote_line_of(se->ctx(), kind, e.index, 0, &ln, &how) != SA1_OK) {
+                    ln = -1;
+                    how = SA1_LINE_NONE;
+                }
+                raw_num(LUA, r, "line", ln);
+                raw_num(LUA, r, "line_how", how);
+                int lt = sub_named(LUA, r, "lines_by_event");
+                for (size_t k = 0; k < e.events.size(); k++) {
+                    int32_t l2 = -1;
+                    uint32_t h2 = SA1_LINE_NONE;
+                    if (sa1_emote_line_of(se->ctx(), kind, e.index, (uint32_t)e.events[k], &l2, &h2) != SA1_OK) continue;
+                    LUA->PushNumber((double)e.events[k]);
+                    LUA->CreateTable();
+                    int one = LUA->Top();
+                    raw_num(LUA, one, "line", l2);
+                    raw_num(LUA, one, "how", h2);
+                    LUA->RawSet(lt);
+                }
+                LUA->Pop();
+            }
+#endif
         }
         LUA->Pop();
     }
@@ -349,6 +404,303 @@ GSA1_FN(gsa1_emote_EmoteEventReady)
 }
 #endif
 
+// ---- version 5 (G-SA1 1.0.0-beta2): the cutscenes' lines (libsa1's SA1_API_EMOTE_LINES) ---------------------------------------
+// gsa1_100_b2.md 7.0 (c): every call into libsa1's "cutscene lines" stays behind its section's macro, so the module builds
+// before and after the keeper puts the section into libsa1.h; without it the feature stays version 4.
+const size_t kLineShortMax = 28;     // the short form's characters (emotes_ev.md 16.3.6), "..." included
+
+// the short form of a line (UTF-8): its rows joined by a space; at most kLineShortMax characters (code points), cut at the
+// end of a word with U+2026 when longer (a single word longer than that: cut inside it). Never reads past the string.
+std::string gsa1_emote_short_line(const std::string &full)
+{
+    std::string one = full;
+    for (char &ch : one) {
+        if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+    }
+    // the code points' byte offsets
+    std::vector<size_t> at;
+    for (size_t i = 0; i < one.size(); i++) {
+        if (((unsigned char)one[i] & 0xC0u) != 0x80u) at.push_back(i);
+    }
+    if (at.size() <= kLineShortMax) return one;
+    // room for the ellipsis: the first kLineShortMax - 1 characters, then back to the last space in them
+    size_t limit = at[kLineShortMax - 1];          // the byte where character kLineShortMax starts
+    size_t cut = limit;
+    for (size_t i = limit; i > 0; i--) {
+        if (one[i] == ' ' && i <= limit) {
+            cut = i;
+            break;
+        }
+    }
+    while (cut > 0 && one[cut - 1] == ' ') cut--;
+    if (cut == 0) cut = limit;
+    return one.substr(0, cut) + "\xE2\x80\xA6";
+}
+
+#if defined(SA1_API_EMOTE_LINES)
+namespace {
+
+// the lines' own loader: sa1_emote_lines_load on one thread of the module (libsa1.h: any thread, never beside
+// sa1_load_disc / sa1_unload_disc / sa1_shutdown, so it is drained first); a cutscene queued or loading is not queued again
+class LinesPool {
+public:
+    LinesPool() = default;
+    ~LinesPool() { drain(); }
+    LinesPool(const LinesPool &) = delete;
+    LinesPool &operator=(const LinesPool &) = delete;
+    bool queue(sa1_context *ctx, uint32_t event)
+    {
+        if (!ctx) return false;
+        std::lock_guard<std::mutex> lk(m_);
+        if (busy_ && cur_ctx_ == ctx && cur_ == event) return true;
+        for (const Job &j : q_) {
+            if (j.ctx == ctx && j.event == event) return true;
+        }
+        if (q_.size() >= 1024u) return false;
+        q_.push_back(Job{ctx, event});
+        queued_ = queued_ + 1;
+        stop_ = false;
+        if (!t_.joinable()) t_ = std::thread([this] { run(); });
+        cv_.notify_one();
+        return true;
+    }
+    void drain()
+    {
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            dropped_ = dropped_ + q_.size();
+            q_.clear();
+            stop_ = true;
+            cv_.notify_all();
+        }
+        if (t_.joinable()) t_.join();      // the load that runs ends first (one file: milliseconds)
+        std::lock_guard<std::mutex> lk(m_);
+        stop_ = false;
+    }
+    size_t waiting()
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        return q_.size() + (busy_ ? 1u : 0u);
+    }
+    uint64_t queued() const { return queued_; }
+    uint64_t done() const { return done_; }
+    uint64_t dropped() const { return dropped_; }
+
+private:
+    struct Job {
+        sa1_context *ctx;
+        uint32_t event;
+    };
+    void run()
+    {
+        std::unique_lock<std::mutex> lk(m_);
+        for (;;) {
+            cv_.wait(lk, [this] { return stop_ || !q_.empty(); });
+            if (stop_) break;
+            Job j = q_.front();
+            q_.pop_front();
+            busy_ = true;
+            cur_ctx_ = j.ctx;
+            cur_ = j.event;
+            lk.unlock();
+            (void)sa1_emote_lines_load(j.ctx, j.event);    // its answer is kept by libsa1 (sa1_emote_lines_info_get)
+            lk.lock();
+            done_ = done_ + 1;
+            busy_ = false;
+            cv_.notify_all();
+        }
+    }
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Job> q_;
+    std::thread t_;
+    bool busy_ = false, stop_ = false;
+    sa1_context *cur_ctx_ = nullptr;
+    uint32_t cur_ = 0;
+    volatile uint64_t queued_ = 0, done_ = 0, dropped_ = 0;
+};
+
+LinesPool g_lines_pool;
+
+// a cutscene's number (1 .. 0xFFFF; 3 = EV0003)
+bool lines_event_arg(ILuaBase *L, int i, uint32_t &event)
+{
+    int32_t v = 0;
+    if (!arg_int(L, i, v, 1, 65535)) return false;
+    event = (uint32_t)v;
+    return true;
+}
+
+std::string ev_name(uint32_t event)
+{
+    char b[16];
+    std::snprintf(b, sizeof b, "EV%04X", (unsigned)event);
+    return b;
+}
+
+// a failed status as the module's code word and plain words (never a line of the game's text: libsa1's why is about files)
+int lines_fail(ILuaBase *L, const sa1_context *ctx, uint32_t event, sa1_status st)
+{
+    switch (st) {
+    case SA1_ERR_NOT_LOADED:
+        return push_nil_msg(L, ev_name(event) + "'s lines are not loaded yet (EmoteLinesLoad)", "not_loaded");
+    case SA1_ERR_NOT_FOUND:
+        return push_nil_msg(L, ev_name(event) + " has no lines", "not_found");
+    case SA1_ERR_BAD_HASH:
+    case SA1_ERR_BAD_FORMAT: {
+        sa1_emote_lines_info info;
+        std::memset(&info, 0, sizeof info);
+        info.struct_size = sizeof info;
+        std::string why;
+        if (ctx && sa1_emote_lines_info_get(ctx, event, &info) == SA1_OK) {
+            info.why[sizeof info.why - 1] = 0;
+            why = info.why;
+        }
+        if (why.empty()) {
+            why = st == SA1_ERR_BAD_HASH ? "your disc's " + ev_name(event) + ".PRS does not match the US 1.005 disc"
+                                         : ev_name(event) + ".PRS's line table is not as expected";
+        }
+        return push_nil_msg(L, scrubbed(why), "bad_disc");
+    }
+    case SA1_ERR_INVALID_ARGUMENT:
+        return push_nil_msg(L, "no such line or language", "bad_argument");
+    case SA1_ERR_NOT_IMPLEMENTED:
+    case SA1_ERR_UNSUPPORTED:
+        return push_nil_msg(L, "this libsa1 does not read the cutscenes' lines yet", "unsupported");
+    case SA1_ERR_LIMIT:
+        return push_nil_msg(L, "a line too long for its buffer", "limit");
+    default: {
+        const char *t = sa1_status_string(st);
+        return push_nil_msg(L, std::string("the lines could not be read: ") + (t ? t : "error"), "error");
+    }
+    }
+}
+
+const char *lines_status_word(sa1_status st)
+{
+    switch (st) {
+    case SA1_OK: return "loaded";
+    case SA1_ERR_NOT_LOADED: return "not_loaded";
+    case SA1_ERR_NOT_FOUND: return "none";
+    case SA1_ERR_BAD_HASH:
+    case SA1_ERR_BAD_FORMAT: return "bad_disc";
+    default: return "error";
+    }
+}
+
+}  // namespace
+
+// tests (feat_emote_binding_test.cpp): the lines' loader
+size_t gsa1_emote_lines_waiting() { return g_lines_pool.waiting(); }
+uint64_t gsa1_emote_lines_queued() { return g_lines_pool.queued(); }
+uint64_t gsa1_emote_lines_finished() { return g_lines_pool.done() + g_lines_pool.dropped(); }
+
+// gsa1.EmoteLinesLoad(event) -> true | nil, message, code
+GSA1_FN(gsa1_emote_EmoteLinesLoad)
+{
+    uint32_t event = 0;
+    if (!lines_event_arg(LUA, 1, event)) {
+        return push_nil_msg(LUA, "EmoteLinesLoad(event: a cutscene's number, 3 = EV0003)", "bad_argument");
+    }
+    gsa1::Session *se = session();
+    if (!se || !se->ready()) {
+        return push_nil_msg(LUA, "G-SA1 is not initialised (the disc is not loaded yet)", "not_ready");
+    }
+    sa1_emote_lines_info info;
+    std::memset(&info, 0, sizeof info);
+    info.struct_size = sizeof info;
+    sa1_status st = sa1_emote_lines_info_get(se->ctx(), event, &info);
+    if (SA1_FAILED(st)) return lines_fail(LUA, se->ctx(), event, st);
+    if (info.status == SA1_OK) {
+        LUA->PushBool(true);
+        return 1;
+    }
+    if (info.status != SA1_ERR_NOT_LOADED) return lines_fail(LUA, se->ctx(), event, info.status);
+    if (!g_lines_pool.queue(se->ctx(), event)) {
+        return push_nil_msg(LUA, "too many cutscenes' lines are waiting to load", "limit");
+    }
+    LUA->PushBool(true);
+    return 1;
+}
+
+// gsa1.EmoteLines(event) -> count | nil, message, code
+GSA1_FN(gsa1_emote_EmoteLines)
+{
+    uint32_t event = 0;
+    if (!lines_event_arg(LUA, 1, event)) {
+        return push_nil_msg(LUA, "EmoteLines(event: a cutscene's number, 3 = EV0003)", "bad_argument");
+    }
+    gsa1::Session *se = session();
+    if (!se || !se->ready()) {
+        return push_nil_msg(LUA, "G-SA1 is not initialised (the disc is not loaded yet)", "not_ready");
+    }
+    int32_t n = sa1_emote_lines_count(se->ctx(), event);
+    if (n < 0) return lines_fail(LUA, se->ctx(), event, (sa1_status)n);
+    LUA->PushNumber((double)n);
+    return 1;
+}
+
+// gsa1.EmoteLine(event, language, i) -> full, short | nil, message, code
+GSA1_FN(gsa1_emote_EmoteLine)
+{
+    uint32_t event = 0;
+    int32_t language = 0, line = -1;
+    if (!lines_event_arg(LUA, 1, event) || !arg_int(LUA, 2, language, SA1_LINES_ENGLISH, SA1_LINES_GERMAN) ||
+        !arg_int(LUA, 3, line, 0, 65535)) {
+        return push_nil_msg(LUA, "EmoteLine(event, language gsa1.EMOTE.LINES_ENGLISH .. LINES_GERMAN, line 0 ..)",
+                            "bad_argument");
+    }
+    gsa1::Session *se = session();
+    if (!se || !se->ready()) {
+        return push_nil_msg(LUA, "G-SA1 is not initialised (the disc is not loaded yet)", "not_ready");
+    }
+    char buf[SA1_LINE_MAX_BYTES];
+    size_t len = 0;
+    buf[0] = 0;
+    sa1_status st = sa1_emote_line(se->ctx(), event, language, (uint32_t)line, buf, sizeof buf, &len);
+    if (SA1_FAILED(st)) return lines_fail(LUA, se->ctx(), event, st);
+    if (len >= sizeof buf) len = sizeof buf - 1;
+    std::string full(buf, len);
+    std::string shortf = gsa1_emote_short_line(full);
+    LUA->PushString(full.c_str(), (unsigned int)full.size());
+    LUA->PushString(shortf.c_str(), (unsigned int)shortf.size());
+    return 2;
+}
+
+// gsa1.EmoteLinesInfo(event) -> {status, lines, bytes, dropped = {[1] .. [4]}, why} | nil, message, code
+GSA1_FN(gsa1_emote_EmoteLinesInfo)
+{
+    uint32_t event = 0;
+    if (!lines_event_arg(LUA, 1, event)) {
+        return push_nil_msg(LUA, "EmoteLinesInfo(event: a cutscene's number, 3 = EV0003)", "bad_argument");
+    }
+    gsa1::Session *se = session();
+    if (!se || !se->ready()) {
+        return push_nil_msg(LUA, "G-SA1 is not initialised (the disc is not loaded yet)", "not_ready");
+    }
+    sa1_emote_lines_info info;
+    std::memset(&info, 0, sizeof info);
+    info.struct_size = sizeof info;
+    sa1_status st = sa1_emote_lines_info_get(se->ctx(), event, &info);
+    if (SA1_FAILED(st)) return lines_fail(LUA, se->ctx(), event, st);
+    info.why[sizeof info.why - 1] = 0;
+    LUA->CreateTable();
+    int t = LUA->Top();
+    raw_str(LUA, t, "status", lines_status_word(info.status));
+    raw_num(LUA, t, "lines", info.lines);
+    raw_num(LUA, t, "bytes", info.bytes);
+    raw_str(LUA, t, "why", scrubbed(info.why));
+    int d = sub_named(LUA, t, "dropped");
+    for (int k = SA1_LINES_ENGLISH; k <= SA1_LINES_GERMAN; k++) {
+        LUA->PushNumber((double)k);
+        LUA->PushNumber((double)info.dropped[k]);
+        LUA->RawSet(d);
+    }
+    LUA->Pop();
+    return 1;
+}
+#endif
+
 // gsa1.EmoteStop(id [, how]) -> true | nil, message, code
 GSA1_FN(gsa1_emote_EmoteStop)
 {
@@ -464,6 +816,19 @@ void emote_open(ILuaBase *L, int t)
     raw_num(L, c, "F_RESTS_ON", SA1_EMOTE_F_RESTS_ON);
     raw_num(L, c, "COPT_LIFT", SA1_COPT_EMOTE_LIFT);
 #endif
+#if defined(SA1_API_EMOTE_LINES)
+    // version 5 (1.0.0-beta2): the cutscenes' lines
+    raw_num(L, c, "LINES_ENGLISH", SA1_LINES_ENGLISH);
+    raw_num(L, c, "LINES_FRENCH", SA1_LINES_FRENCH);
+    raw_num(L, c, "LINES_SPANISH", SA1_LINES_SPANISH);
+    raw_num(L, c, "LINES_GERMAN", SA1_LINES_GERMAN);
+    raw_num(L, c, "LINE_NONE", SA1_LINE_NONE);
+    raw_num(L, c, "LINE_AS_STARTS", SA1_LINE_AS_STARTS);
+    raw_num(L, c, "LINE_NEXT", SA1_LINE_NEXT);
+    raw_num(L, c, "LINE_BEFORE", SA1_LINE_BEFORE);
+    raw_num(L, c, "LINE_FIRST", SA1_LINE_FIRST);
+    raw_num(L, c, "LINE_SHORT_MAX", (double)kLineShortMax);
+#endif
     L->RawSet(t);
 }
 
@@ -471,12 +836,18 @@ void emote_open(ILuaBase *L, int t)
 void emote_shutdown()
 {
     g_ev_pool.drain();
+#if defined(SA1_API_EMOTE_LINES)
+    g_lines_pool.drain();
+#endif
 }
 
 void emote_close(ILuaBase *L)
 {
     (void)L;
     g_ev_pool.drain();
+#if defined(SA1_API_EMOTE_LINES)
+    g_lines_pool.drain();
+#endif
 }
 
 const gsa1::FeatureFn k_emote_fns[] = {
@@ -488,6 +859,12 @@ const gsa1::FeatureFn k_emote_fns[] = {
     {"EmoteEventLoad", gsa1_emote_EmoteEventLoad},
     {"EmoteEventReady", gsa1_emote_EmoteEventReady},
 #endif
+#if defined(SA1_API_EMOTE_LINES)
+    {"EmoteLinesLoad", gsa1_emote_EmoteLinesLoad},
+    {"EmoteLines", gsa1_emote_EmoteLines},
+    {"EmoteLine", gsa1_emote_EmoteLine},
+    {"EmoteLinesInfo", gsa1_emote_EmoteLinesInfo},
+#endif
 };
 
 }  // namespace
@@ -498,7 +875,11 @@ const gsa1::FeatureFn k_emote_fns[] = {
 // without HOLD stays version 1 (the versions are cumulative); its Emote takes the speed all the same
 // version 4 (round 100-EV, with libsa1's SA1_API_EMOTE_EVENT): the cutscene animations (EmoteList's "e<n>" rows,
 // EmoteEventLoad, EmoteEventReady, Emote's "not_loaded", the EMOTE constants of the header comment)
-#if defined(SA1_API_EMOTE_EVENT) && defined(SA1_API_EMOTE_HOLD)
+// version 5 (G-SA1 1.0.0-beta2, with libsa1's SA1_API_EMOTE_LINES): the cutscenes' lines (EmoteLinesLoad, EmoteLines,
+// EmoteLine, EmoteLinesInfo, EmoteList's line / line_how / lines_by_event, the LINE constants)
+#if defined(SA1_API_EMOTE_LINES) && defined(SA1_API_EMOTE_EVENT) && defined(SA1_API_EMOTE_HOLD)
+GSA1_FEATURE(emote, 5, k_emote_fns, emote_open, emote_close, gsa1::kCloseDefault);
+#elif defined(SA1_API_EMOTE_EVENT) && defined(SA1_API_EMOTE_HOLD)
 GSA1_FEATURE(emote, 4, k_emote_fns, emote_open, emote_close, gsa1::kCloseDefault);
 #elif defined(SA1_API_EMOTE_HOLD)
 GSA1_FEATURE(emote, 3, k_emote_fns, emote_open, emote_close, gsa1::kCloseDefault);

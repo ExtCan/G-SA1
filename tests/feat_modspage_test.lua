@@ -3,6 +3,8 @@
 -- hidden), in tests/lua_mock.lua's DATA tree and again on a real NTFS folder the test makes and removes (tests/lua_host.c host_mkdir / host_writefile / host_remove); answer 41's plate switch; a
 -- skin's own on / off. The whole addon through its autorun in Garry's Mod's own LuaJIT; the page drawn into a recording stand-in of a DForm (the panel the menu gives a page). The other R1b lanes'
 -- files are left out here (their rows are theirs to test). Every input is this test's own words and numbers.
+-- 1.0.0-beta2 (beta 1c's part, lane b2-1c-gsa1; sadc build/research/plan100b2/1c section 7 MP-1c): the rows of Super Sonic, the upgrade models, the Light Speed glow and the quills and
+-- each skin's own Quills row, each a ConVar with its control, greyed with a module before skin_file 2 (this test's module is beta 1b2's) and usable with one at 2.
 --   lua_host tests/feat_modspage_test.lua <tests dir> <addon/lua dir>
 local tests, root = arg[1] or "tests", arg[2] or "addon/lua"
 local M = host_load(host_read(tests .. "/lua_mock.lua"), "lua_mock.lua")()
@@ -28,6 +30,7 @@ local function new_panel(kind, parent)
     function p:SetPaintBackground() end
     function p:SetTextColor(c) self.color = c end
     function p:AddChoice(t, d) self.items = self.items or {} self.items[#self.items + 1] = { t, d } end
+    function p:SetEnabled(on) self.enabled = on end
     function p:Remove() self.removed = true end
     panels[#panels + 1] = p
     return p
@@ -148,7 +151,9 @@ do
     check(#missing == 0, "every gsa1_skins_* and gsa1_skin_<id>_* ConVar has its control on the page%s", #missing > 0 and (": missing " .. table.concat(missing, " ")) or "")
     local mine = { "gsa1_skins_custom", "gsa1_skins_plant", "gsa1_skins_stitch", "gsa1_skins_colors", "gsa1_skins_voice", "gsa1_skins_life_icon",
                    "gsa1_skin_alpha_skin_on", "gsa1_skin_alpha_skin_stitch", "gsa1_skin_alpha_skin_colors", "gsa1_skin_alpha_skin_voice", "gsa1_skin_alpha_skin_name",
-                   "gsa1_skin_alpha_skin_platepic", "gsa1_skin_alpha_skin_life", "gsa1_skin_plate_mod_plate" }
+                   "gsa1_skin_alpha_skin_platepic", "gsa1_skin_alpha_skin_life", "gsa1_skin_plate_mod_plate",
+                   -- 1.0.0-beta2 (beta 1c's part)
+                   "gsa1_skins_super", "gsa1_skins_upgrades", "gsa1_skins_aura", "gsa1_skins_quills", "gsa1_skin_alpha_skin_quills", "gsa1_skin_plate_mod_quills" }
     local absent = {}
     for _, n in ipairs(mine) do if not (GSA1.CONVARS[n] and b[n]) then absent[#absent + 1] = n end end
     check(#absent == 0, "this lane's %d settings, each made and on the page (%s)", #mine, table.concat(absent, " "))
@@ -156,7 +161,25 @@ do
     check(GSA1.CONVARS.gsa1_skin_alpha_skin_plate == nil, "answer 41's switch only for a Mod Loader skin")
     local t = texts(form)
     check(string.find(t, "sonic/Alpha Skin: Alpha (skin.ini skin)", 1, true) and string.find(t, "sonic/Plate Mod: Plate Title (Mod Loader mod)", 1, true), "a block for each skin, with its head line")
-    check(string.find(t, "Super Sonic and upgrades on custom skins: beta 1c", 1, true) ~= nil, "the page says Super Sonic and upgrades on custom skins come in beta 1c")
+    check(string.find(t, "Super Sonic, the upgrade pieces, the aura model and the quills on custom skins need the 1.0.0-beta2 module", 1, true) ~= nil and not string.find(t, "beta 1c", 1, true),
+        "with a module before skin_file 2 the page says Super Sonic, the upgrade pieces, the aura model and the quills on custom skins need the 1.0.0-beta2 module (no \"beta 1c\" word)")
+    -- 1.0.0-beta2 (MP-1c): the four rows for every custom skin and each skin's Quills row, their controls, greyed with this module (skin_file 1)
+    check(b.gsa1_skins_super == "CheckBox" and b.gsa1_skins_upgrades == "combo" and b.gsa1_skins_aura == "combo" and b.gsa1_skins_quills == "CheckBox"
+        and b.gsa1_skin_alpha_skin_quills == "combo" and b.gsa1_skin_plate_mod_quills == "combo",
+        "MP-1c: Super Sonic on custom skins and the quills a box each, the upgrade models and the glow a combo each, each skin's own Quills a combo")
+    local grey = {}
+    for _, r in ipairs(form.rows) do
+        local cvn = (r.kind == "CheckBox" and r.b) or r.gsa1ConVar
+        if cvn == "gsa1_skins_super" or cvn == "gsa1_skins_upgrades" or cvn == "gsa1_skins_aura" or cvn == "gsa1_skins_quills" or string.match(tostring(cvn), "^gsa1_skin_[%w_]+_quills$") then
+            grey[#grey + 1] = cvn .. "=" .. tostring(r.enabled)
+        end
+    end
+    table.sort(grey)
+    check(table.concat(grey, " ") == "gsa1_skin_alpha_skin_quills=false gsa1_skin_plate_mod_quills=false gsa1_skins_aura=false gsa1_skins_quills=false gsa1_skins_super=false gsa1_skins_upgrades=false",
+        "MP-1c: the six controls greyed with a module before skin_file 2 (%s)", table.concat(grey, " "))
+    check(GSA1.CONVARS.gsa1_skins_super.default == "1" and GSA1.CONVARS.gsa1_skins_upgrades.default == "0" and GSA1.CONVARS.gsa1_skins_aura.default == "0"
+        and GSA1.CONVARS.gsa1_skins_quills.default == "0" and GSA1.CONVARS.gsa1_skin_alpha_skin_quills.default == "-1",
+        "MP-1c's defaults: custom skins turn Super 1, upgrade models 0, the glow 0, the quills 0 (answer 38), each skin's Quills -1")
     check(string.find(t, "never changes any file in a skin folder", 1, true) ~= nil, "answer 36 on the page")
     for _, n in ipairs({ "gsa1_skins_custom", "gsa1_skins_plant", "gsa1_skins_stitch", "gsa1_skins_colors", "gsa1_skins_voice", "gsa1_skins_life_icon" }) do
         if GSA1.CONVARS[n].default ~= "1" then check(false, "%s defaults to 1", n) end
@@ -375,6 +398,34 @@ do
     for i = #made, 1, -1 do host_remove(made[i]) end
     check(host_stat(base) == nil, "the test's folder removed")
     F.Scan("after the live test")
+end
+
+-- 1.0.0-beta2 (beta 1c's part; MP-1c): with a module that draws a custom skin's Super Sonic, upgrade pieces, aura model and quills (gsa1.FEATURES.skin_file 2) the six controls are
+-- usable and the page's line says what they do, with no greyed line about them
+do
+    G.FEATURES.skin_file = 2
+    local f2 = new_form()
+    local host_keep = P.host
+    P.BuildPage(f2)
+    P.host = host_keep
+    local t2 = texts(f2)
+    local b2 = bound(f2)
+    local used = {}
+    for _, r in ipairs(f2.rows) do
+        local cvn = (r.kind == "CheckBox" and r.b) or r.gsa1ConVar
+        if cvn == "gsa1_skins_super" or cvn == "gsa1_skins_upgrades" or cvn == "gsa1_skins_aura" or cvn == "gsa1_skins_quills" or string.match(tostring(cvn), "^gsa1_skin_[%w_]+_quills$") then
+            used[#used + 1] = cvn .. "=" .. tostring(r.enabled)
+        end
+    end
+    table.sort(used)
+    -- (the skins left at this point: Alpha Skin; the Mod Loader stand-in is gone since the NTFS part, so Plate Mod is refused and has no block)
+    check(table.concat(used, " ") == "gsa1_skin_alpha_skin_quills=nil gsa1_skins_aura=nil gsa1_skins_quills=nil gsa1_skins_super=nil gsa1_skins_upgrades=nil"
+        and b2.gsa1_skins_super == "CheckBox" and b2.gsa1_skins_upgrades == "combo" and b2.gsa1_skins_aura == "combo" and b2.gsa1_skins_quills == "CheckBox"
+        and b2.gsa1_skin_alpha_skin_quills == "combo", "MP-1c with skin_file 2: the controls usable (never greyed) (%s)", table.concat(used, " "))
+    check(string.find(t2, "A custom skin with its own Super Sonic files turns Super Sonic; its upgrade pieces show as its skin.ini says", 1, true) ~= nil
+        and not string.find(t2, "need the 1.0.0-beta2 module", 1, true) and not string.find(t2, "needs the 1.0.0-beta2 module", 1, true) and not string.find(t2, "beta 1c", 1, true),
+        "MP-1c with skin_file 2: the page's line says what the rows do; no greyed line about them")
+    G.FEATURES.skin_file = 1
 end
 
 -- nothing written

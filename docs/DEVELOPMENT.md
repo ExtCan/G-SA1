@@ -8,7 +8,7 @@ gives the local player a character: input (keyboard and mouse, or an Xbox-style 
 rate), the game's sounds, a chase camera and a settings page in the spawn menu. Everything the game needs is read at run time from **your own disc image**: the module and the addon
 contain no SEGA data, and nothing ripped is ever written to disk.
 
-Status (1.0.0 beta 1b, 2026-11-09): a test build of 1.0.0, before beta 2, with custom skins (skin.ini folders and Sonic Adventure DX Mod Loader mods) and Mecha Sonic's mirrored chest. Built and tested outside the game: every release's gate runs over a hundred test programs, many of them with the module's real functions inside Garry's Mod's own Lua engine and your disc; what only your game can show is at the top of each release's checklist. The sections below go from the newest release to the oldest (0.5.0's, 0.5.1's and 0.6.0's, the first ones you tested, are near the end). Single player.
+Status (1.0.0 beta 2, 2026-12-14): a test build of 1.0.0 with custom skins (skin.ini folders and Sonic Adventure DX Mod Loader mods) and Super Sonic on them, the game's springs, panels, checkpoints, switches, hazards and rockets with SET files, cutscene lines on the Emote wheel page, and photo mode's cast and menu. Built and tested outside the game: every release's gate runs over a hundred test programs, many of them with the module's real functions inside Garry's Mod's own Lua engine and your disc; what only your game can show is at the top of each release's checklist. The sections below go from the newest release to the oldest (0.5.0's, 0.5.1's and 0.6.0's, the first ones you tested, are near the end). Single player.
 
 | Part | State |
 |---|---|
@@ -20,6 +20,219 @@ Status (1.0.0 beta 1b, 2026-11-09): a test build of 1.0.0, before beta 2, with c
 | Sound: libsa1's audio layer (sound banks, voices, jingles from the disc, its mixer; files read and decoded on its own loader thread), output through Garry's Mod's own BASS | done; works in the game (the owner's test of 0.5.0: "the sound works great too!") |
 | Addon: spawn commands, settings in the spawn menu's Options tab (now with a Collision page), input, 60 Hz accumulator, render-target textures, chase camera, respawn on death, server-side player follow, the map loader, moving objects, the hitch logger, the session log, the material pre-warm (every census state's exact material), the feature files, pages and settings (G0) | written, syntax-checked offline (`tools/lua_check.py`) and run in Garry's Mod's own LuaJIT against a mock of the game (`log_test`, `warm_test`, `frame_test`, `seam_test`); 0.5.0 runs in game |
 | Multiplayer (owner-authoritative + puppets) | design hook only (`sh_net.lua`, `gsa1.CreatePuppet` / `gsa1.Pose` in the module) |
+
+## What 1.0.0 beta 2 changes: Super Sonic on custom skins, the game's objects with SET files, cutscene lines, and photo mode's cast and menu
+
+From your request of 2026-11-22 ("Combine 1c with 2 and 3"): beta 1c, the old beta 2 and the old beta 3 come as one test build, with your answers 50 to 55. The later test builds move up by one (the old beta 4 is now beta 3). Everything on the checklist is something only your game can show.
+
+### What is new
+
+**Custom skins**
+
+* **Super Sonic on a custom skin.** A skin whose folder brings its own Super Sonic model turns Super the way Sonic does: 50 rings, a jump, then the action button in the air (or the Super key). It becomes its own Super form with its own Super pictures, head forward, floating as high as the game's Super Sonic, in the golden aura. Curled up it shows its own Super ball, or the game's golden Super ball when it has none (your answer 50). At 0 rings it turns back. Outside the game, each of your six Sonic skin folders measured as turning Super; two of them have no Super ball of their own.
+* **No Super Sonic files, no transformation** (your answers 39 and 51): a skin without Super Sonic files never turns Super, and the Super Sonic page says why. Followers wearing a custom skin never turn Super.
+* **Upgrade pieces.** With the Crystal Ring and the Light Speed Shoes on and shown, a custom skin wears the game's ring and shoes where they fit, and its upgrade circle on Character Select shows how much (green: all, yellow: some, red: none). Outside the game one of your Sonic skins did not fit: it keeps its plain hand and shoes, and the log says why in one line. A skin.ini's `upgrade_model_compatibility` still decides for its skin. While Super: no upgrade pieces and no Light Speed Shoes trail mark.
+* **The Light Speed charge.** A skin whose folder has its own aura model shows that model while it charges, in three growing layers as the game does; a skin without one glows in its own shape, as before. None of your skin folders has an aura model, so you may only see the glow. While Super the glow is the Super form's (gold with the Super Sonic page's "Golden Light Speed Dash" on).
+* **`super_glow` in a skin.ini** (your answer 52): `super_glow=ffd700` (any colour; `super_glow: ffd700` with a colon is read too) gives a skin with Super Sonic files that glow colour while Super. Its `glow_color` and `trail_color` stay its normal form's. With "Custom skins use their own glow and trail colours" off, the Super form's own glow comes back.
+* **The quills** (your answer 38): the game's own quill sway, on a skin whose head is built like Sonic's, as a choice that starts switched off: "Custom skins' quills sway like Sonic's" for every skin, or a skin's own "Quills" row. A skin whose head is not built like Sonic's keeps them still, and its block on the Mods page says so.
+* **The Mods page.** Four new rows under "All custom skins" (see the table below), and each skin's "Quills" row. Each skin's "Super Sonic's pictures" choice is no longer greyed.
+
+**Objects and SET files**
+
+* **New objects** in the spawn menu's G-SA1 tab, each run by the game's own code, as the rings and item boxes are: "Springs and Panels" (three springs: normal, air and wide; the dash panel and the jump panel), "Invisible" (a box, a cylinder, a sphere and a wall: only an outline while you hold the Physics Gun), "Checkpoints and Switches" (the checkpoint, the switch, and the switch's ring line, flat or vertical), "Hazards" (spikes and an iron ball, still or moving) and "Rockets" (flat or vertical, each also armed by a switch). The spawn menu shows their pictures; the switch and the two switch ring lines show only an outline, because the game draws a switch only when a player is near it.
+* **Checkpoints.** Touch one: its lamps spin, a sound plays, the time shows. When you lose a life you come back at the last checkpoint you touched, with 0 rings, as in the game. Each character has its own checkpoint. Two boxes on the Objects page change this (see the table below).
+* **Switches.** A switch turns on what has its switch ID: a switch ring line of the same ID shows its rings only while the switch is on. Its Kind (Edit Properties) includes "Off after a while". With two or more players, "Switches shared by everyone (the server's host or an admin)" makes a switch one player presses count for everyone.
+* **Rockets and the Link tool.** Tools > G-SA1 > Link: click a rocket, then a place; grab the rocket and you ride there. Link a switch to a rocket: it launches only while that switch is on. As Big or E-102 a rocket flies off without you: the game has no ride for them. The same tool gives a switch's listeners its ID and puts jump panels in order.
+* **Who an object is for.** Right-click an object > Characters: a spring set to Knuckles only does nothing for Sonic.
+* **More objects at once.** The Objects page's slider "Other objects the game handles at once" (8 to 256, 64 by default).
+* **SET files**, on a new page, Q menu > Options > G-SA1 > SET Files. Save writes the G-SA1 objects on the map, Board On and Board Off boxes included, to `garrysmod/data/gsa1/sets/<map>/<name>.s.txt`; "Save as the file for" Knuckles makes `<name>.k.txt` beside it. Then Load, "Add to what is here", "Load again", Delete, and "Play with No SET" (the objects stay where they are and nothing is loaded). Load replaces the objects on the map: objects you have not saved are first kept in a file of their own (`_unsaved`), and you are asked. A file changed by hand is checked line by line: a wrong value is refused with its line number, and nothing on the map changes. A Workshop level can bring its own SETs ("Show SETs from Workshop levels"); a file you saved under the same name is the one that loads.
+* **The SET row on Character Select.** On a map with a SET, a small row sits at the top right ("SET: ...  (Tab or X to change)"). Tab, X on the controller or a click on the row changes it (a right click goes back), and it names the file the character under the cursor gets. With a SET loaded it starts on "Keep <the SET> as it is"; "No SET" lets you play freely. Start, Enter and Escape do exactly what they did. Its three boxes are on the SET Files page.
+
+**The Emote wheel**
+
+* **Cutscene lines.** On the Emote wheel page, group "cutscene": each cutscene in the list shows the start of its first line of dialogue, and under the list, the whole line of the cutscene you picked; its animations show a line each in the Line column. The lines are read from your disc while you play: nothing of the game's text is ever written to a file. "Cutscene dialogue in the lists": Off, English (the default), French, Spanish or German.
+* **Short names** (your answer 54): holding the mouse over an animation row shows the animation's short motion name and the row's title. The long community names are gone.
+* **Dr. Eggman and Tikal** have their own wheels (hold TAB). Eggman's: standing, walking, jogging, braking and turning round, a laugh, a success gesture, a double arm sweep, and his 20 cutscene animations. Tikal's: standing, running, ducking and one more move, and her 36 cutscene animations. As followers they play your wheel's slot and go on following.
+* **On the floor.** With "Lift cutscene poses onto the floor" on, Tails', Dr. Eggman's and Tikal's crouching, kneeling and lying cutscene animations rest on the floor instead of sinking into it.
+* **Animation files.** Put SA Tools animation files (`.saanim`) in `garrysmod/data/gsa1/anims/<character>/` (sonic, tails, knuckles, amy, big, gamma, eggman, tikal). The Emote wheel page's section "Animation files" lists them, with "Rescan the folders", "Preview the chosen file on your character", "Put the chosen animation file on the selected slot", and "Animation files play at" 60 or 30 frames a second. A file made for another body is refused with a plain sentence.
+
+**Photo mode**
+
+* **The photo menu.** In photo mode (K), Y on the controller or your reload key (R) opens a menu that slides in from the left, green to yellow like CHOOSE YOUR UPGRADE: "Advance one frame", "Spawn a character or a person", "Everyone in the shot", "Control", "Pose", "Free Move", "Face and head", "Camera", "Play or pause", "Settings" and "Leave photo mode". The D-pad with A, B and Y, the keyboard (arrows, Enter, Backspace, R) and the mouse all work. Escape closes the menu; a second Escape leaves photo mode. R no longer resets zoom and tilt: the Camera page's "Reset zoom and tilt" does. The Settings page sets some of your existing options (the sun's shadow, the lighting, photo mode's shadows and HUD) without leaving photo mode.
+* **Advance one frame.** Freeze a moment, then step on a little with each press, your followers too; hold A for slow motion. It is quiet unless you tick the sounds.
+* **The cast.** Up to 8 characters in the shot (2 to 16 on the Photo mode page): spawn Tails, Knuckles, Metal Sonic, Mecha Sonic or one of your custom skins where the camera looks. The number keys pick: 1 you, 2 to 9 the cast, 0 the free camera; pick a member's number again to drive it, and "Control" > "Drive yourself" walks your own character around inside photo mode. L plays or pauses the chosen one's animations, M everyone's (the D-pad on a controller). A character you drive touches nothing and nothing touches it, unless you tick the box for it.
+* **Pose.** Gameplay animations, cutscene animations, your own animation files and your wheel slots, played one after the other (up to 32), each blending into the next.
+* **Free Move** moves, lifts, turns and resizes a character in the shot. Heads can look at the camera, and faces are set on "Face and head".
+* **Added by G-SA1, not asked for** (your answer 55): field of view and tilt, look at the camera, hide or show, duplicate, drop to the floor, a self-timer picture, composition guides, swap a skin, the light switches. Say which to keep.
+
+**Unchanged**
+
+* Plain Sonic, Metal Sonic and Mecha Sonic are drawn exactly as in beta 1b2 (measured byte for byte outside the game). The game's own logic stays the game's: the strict replays, now 113 (beta 1b2's 78 and the new objects' own), match it bit for bit. Nothing is ever written in your skin folders.
+
+### What only the game can show
+
+* **How each of your skins looks as Super Sonic:** the transformation, the hover, the head the right way round, the golden aura, its Super ball, the glow's colour while Super.
+* **Whether the quills' sway is what you expected.**
+* **How the new objects feel** for each character: springs, panels, checkpoints, switches, spikes, iron balls and rockets.
+* **Whether each cutscene line fits its animation.** The line beside an animation is found from the order of the cutscene's script: a good hint, not a measured moment.
+* **The photo menu's look and slide,** whether the self-timer works (it asks Garry's Mod for its own screenshot, which only the game can show), and how Advance one frame looks for Metal Sonic, Mecha Sonic and custom skins.
+* **Two players** sharing switches.
+
+### The owner checklist
+
+**Custom skins**
+
+1. **The log after your skins load** (`garrysmod/data/gsa1/log.txt`): each custom skin's load line names its Super Sonic files (or says it has none), its upgrade pieces (its own, the game's or plain), its Light Speed glow and its quills.
+2. **A skin with Super Sonic files.** Get 50 rings, jump, press the action button in the air (or the Super key).
+   * It turns into its own Super form with its own pictures, head forward (not backwards), floating as high as the game's Super Sonic (not pulled down to the floor), in the golden aura.
+   * Curl up (a jump or a spin dash): its own Super ball, or the game's golden one when it has none.
+   * Run, jump and spin dash while Super: it stays its own Super figure, with no upgrade piece and no Light Speed Shoes trail mark. At 0 rings it turns back. Does it look right?
+   * At the first transformation the log has the lines `self-check: <the skin> drawn Super (play): ...` and libsa1's `drawn Super: its own Super Sonic body, ...`.
+3. **A skin without Super Sonic files** (its load line says so, or a copy of a skin folder with its Super files taken out): nothing happens when you try to turn Super, and the Super Sonic page says it has no Super Sonic files.
+4. **Upgrades.** Put on the Crystal Ring and the Light Speed Shoes and show them in the Upgrades panel.
+   * Each Mod Loader skin that fits wears the game's ring on its right wrist and the game's shoes, moving with it; they go away when the upgrade is off. Its upgrade circle on Character Select is green, yellow or red to match, and the skin in the circle wears them too.
+   * The one skin that did not fit outside the game keeps its plain hand and shoes, and the log says why in one line.
+   * If you have a skin.ini skin, its `upgrade_model_compatibility` still decides: `none` shows none (red), `partial` only its own pieces (yellow).
+   * Mods > "Upgrade models on custom skins": "Only a skin's own pieces" and "None" both show the plain hand and shoes on your Mod Loader skins.
+5. **The Light Speed charge.** Charge a Light Speed Dash with each skin: a glow in its shape (your folders have no aura model; "A custom skin's Light Speed glow" set to "Always a glow in the skin's shape" always gives this glow). As Super with "Golden Light Speed Dash" on, the glow is gold; at the first charge while Super the log names the colour used.
+   * If you have a skin.ini skin with Super Sonic files: `super_glow=ff0000` (or `super_glow: ff0000`) in its skin.ini makes its glow red while Super, and its normal form keeps its `glow_color`. With "Custom skins use their own glow and trail colours" off, the Super form's own glow comes back.
+6. **The quills.** They stay still at first. Tick "Custom skins' quills sway like Sonic's" (or set one skin's "Quills" row to "Sway like Sonic's"): on a skin whose head is built like Sonic's they sway when you run, jump and turn. Is the sway what you expected? A skin whose head is not built like Sonic's keeps them still, and its block and the log say so.
+7. **The Mods page.** A Mod Loader skin's "Super Sonic's pictures" choice works and is kept after a restart. Untick "Custom skins can turn Super Sonic": no custom skin turns Super, and the skin you wear is made again where it stands.
+8. **A checkerboard?** Outside the game, the picture check found no picture for some parts of one of your Sonic skins' normal body: look whether that skin shows a pink-and-black checkerboard anywhere.
+
+**Objects**
+
+9. **The spawn menu,** G-SA1 tab: the groups "Springs and Panels", "Invisible", "Checkpoints and Switches", "Hazards" and "Rockets". The checkpoint, the spikes, both iron balls and the four rockets show a picture; the switch and the two switch ring lines only an outline. After a map loads, the log has the line `objects: SET catalogue 1.0, 28 types ...`.
+10. **Springs and panels.** The three springs, the dash panel and a chain of three jump panels work as in the game for Sonic, Knuckles and Big. A jump panel moved far away never crashes the game or leaves you stuck.
+    * Place three jump panels. Tools > G-SA1 > Link: click them in the order you want to fly them (right-click ends the chain). Jump onto the first: you fly from one to the next as in the game. Try it as Sonic, Knuckles and Big.
+    * A spring under Sonic launches him up, and the log says it was placed in the game, then ready.
+    * An invisible box, cylinder, sphere or wall shows only an outline while you hold the Physics Gun, and your character bumps into it.
+    * Right-click the spring > Characters > Knuckles only: Sonic no longer bounces on it; set it back to every character: he bounces again.
+    * A property set past what an object allows is refused with a sentence, not taken.
+11. **A checkpoint.** Touch it: its lamps spin, a sound plays, the time shows; touch it again: no second sparkle. Lose a life: you come back at it, facing the way you faced when you touched it, with 0 rings, and it is already lit. Each character has its own checkpoint.
+    * Untick "Checkpoint restart takes your rings": you come back at it with your rings.
+    * Untick "After a respawn, start at the last checkpoint", or remove the checkpoint (Undo, or Utilities > Cleanup): you come back at your own spawn point.
+    * The log: `objects: self-check: checkpoint ... put back into the new world: yes` after your first touch and death.
+12. **A switch.** Set its Kind (Edit Properties) and stand on it: it clicks. Try each Kind; "Off after a while" turns itself off. Can you see its base and button when you come near?
+    * A switch ring line with the same switch ID (try an ID other than 0) shows its rings only while the switch is on, and you can collect them.
+    * The log: `objects: self-check: switch drawn: N base and button draws captured` (N above 0) after the first switch you see.
+13. **Hazards.** The spikes hurt you and scatter your rings; bigger X and Z numbers make a bigger field; they go down and come up again. An iron ball swings and hurts you (change its arm length); the moving one raises a little dust; neither has a round shadow under it.
+14. **A rocket.** You can see it standing and flying; it faces one fixed way and turns when you turn it.
+    * Tools > G-SA1 > Link: click the rocket, then a place; grab the rocket: you ride there and let go. The ride always finishes; the rocket never vanishes under you in mid-flight.
+    * Move the rocket: its target moves with it. As Big or E-102 it flies off without you.
+    * Link a switch to a rocket: it launches only while that switch is on.
+15. **Many at once.** Place 30 iron balls with a long chain close together, then 100 switches close together: nothing crashes. When there is no room for more iron balls at once, the extra ones wait and appear later, as others are removed or as you move away.
+16. **Respawn and restart.** Respawn while a switch is on: it is still on. Restart the map (Utilities > Cleanup): every switch is off and everything is back at the start.
+
+**SET files**
+
+17. **Save and Load.** Q menu > Options > G-SA1 > SET Files: type a name, Save, restart the map, Load: everything is back, Board On and Board Off boxes too, with the same size and settings.
+    * The file is `garrysmod/data/gsa1/sets/<map>/<name>.s.txt`; "Save as the file for" Knuckles makes `<name>.k.txt` beside it.
+    * Change one number to 99999 in Notepad and Load: the chat says it is refused and gives the line number; nothing on the map changes.
+    * A Board On with Enabled and Refill unticked (its Edit menu) is still off after Save and Load and gives no refill; a Board On left on still gives the board. A Board Off with Enabled unticked stays off too.
+    * Move an object with the Physics Gun and press Load at once: the page asks first; nothing is removed without the question.
+    * Save over a SET twice: no `.old.txt` or `.tmp.txt` file is left beside it.
+    * Keep the page open for a minute: no "too many SET requests" line in the chat.
+    * On a Workshop map that brings its own SET files: they are in the list (untick "Show SETs from Workshop levels" to hide them), and a file you saved under the same name is the one that loads.
+    * On a server with "SET files on this server" off, the page's status line says "SET files are off on this server".
+18. **No SET.** With a SET loaded, "Play with No SET": the objects stay where they are and the page says No SET. With no SET loaded the button is greyed.
+19. **Character Select with a SET saved:** a small SET row at the top right. Does it sit well, clear of the names, the bar and the Upgrades band?
+    * Tab, X on the controller or a click on the row changes it (a right click goes back) and names the file the character under the cursor would get. Y still opens the Upgrades and does nothing to the row.
+    * **Start, Enter and Escape do exactly what they did**, also right after Tab, after a click on the row, and with the Upgrades band open.
+    * With a SET loaded the row starts on "Keep <the SET> as it is". Choose "No SET" and pick: every object stays, nothing new loads, and you can play freely. Open Character Select again on the same map: the row starts on No SET (until the map changes).
+    * Break a SET file in Notepad (a letter where a number belongs) and select it on the row: it is red with "refused at line N"; pick it: nothing loads and the chat says why. Mend the file and select it again: white, and it loads.
+    * On the SET Files page: untick "Choose a level's own SET for me when nothing is placed": on a fresh map the row starts on No SET. Tick "Choose any character's file, whoever you play": the row lists every file of each SET, and the one you choose loads whoever you pick. Untick "Offer SETs on Character Select": no row, and choosing a character loads nothing.
+20. **Each character's file.** Load a SET as Sonic that also has a Knuckles file, then switch to Knuckles: the level stays as it is, and the chat says once that it has a Knuckles file and how to choose it.
+
+**The Emote wheel**
+
+21. **Cutscene lines.** Emote wheel page, Sonic, group "cutscene": after a moment each cutscene shows the start of its first line; under the list, the whole line of the cutscene you picked.
+    * Pick EV0003: its animations show a line each in the Line column; hold the mouse over a row for the whole line. EV0003 #2 should show the line said just after Sonic lies down, EV0003 #1 the line on screen as it starts. Note any line that does not fit, with its number (for example "EV0012 #3 wrong line").
+    * Set "Cutscene dialogue in the lists" to French, Spanish and German: the lines change, and the accented letters (e with accents, c with cedilla, oe, the upside-down ! and ?, n with tilde, a, o and u with dots, the German sharp s) draw properly, not as boxes. Off: no lines.
+    * The first time the page opens on a character with many cutscenes (Sonic has 68 with lines): any pause while the lines load?
+    * Dr. Eggman's and Tikal's cutscene animations show lines too.
+    * After a session there is no cutscene line anywhere in `garrysmod/data/gsa1` (the log, the wheel files, the text cache).
+22. **Short names.** Holding the mouse over an animation row shows its short motion name and the row's title (no long community names).
+23. **Dr. Eggman and Tikal.** Spawn Dr. Eggman and hold TAB: his own wheel, with his standing and walking rows, his extra moves and his cutscene animations; the same for Tikal. Do their animations play at the right speed, not twice as fast? Compare one cutscene animation with the cutscene itself: "too fast" or "too slow". As a follower, each plays your wheel's slot as the other characters do, then goes on following.
+24. **On the floor.** With "Lift cutscene poses onto the floor" on: Tails' crouching, kneeling and lying cutscene animations (for example EV0031 #1, EV0035 #3, EV0039 #2, EV0168 #3) rest on the floor, not in it or above it; so do Dr. Eggman's EV00F3 #1 and Tikal's EV0097 #1, EV0097 #2 and EV00FB #1. Note any that float or sink, with its number.
+25. **Animation files.** Put an animation file (`.saanim`) of the right character in `garrysmod/data/gsa1/anims/<character>/` (for example `anims/eggman/`), press "Rescan the folders", put it on a slot and play it from TAB, and from photo mode's Pose: it plays on the body without tearing, at about the speed it was made for. Is its speed right at 60 and at 30 frames a second ("Animation files play at")? A file made for another body is refused with a plain sentence.
+
+**Photo mode**
+
+26. **The photo menu.** K, then Y on the controller (or R): the menu slides in from the left, green to yellow like CHOOSE YOUR UPGRADE, PHOTO MODE on top, the line you are on pulsing; the D-pad, A, B and Y, the keyboard and the mouse all work. Is this the look you want?
+    * R no longer resets the zoom and tilt: the menu's Camera page does. All right?
+    * Escape with the menu open closes only the menu; Escape again leaves photo mode; K leaves at any time.
+27. **Spawn and drive.** "Spawn a character or a person": Tails stands where the camera looks, looks as he does when you play him, and shows in "Everyone in the shot". "Control": drive him; the camera follows him at the set distance. "Drive yourself": walk Sonic around inside photo mode. Nothing hurts you and you push nothing; "Stop driving" gives the free camera back; K ends photo mode and you play on.
+28. **Advance one frame.** Freeze Sonic mid-jump, choose "Advance one frame" and press A a few times: he moves on a little with each press, his followers with him; hold A for slow motion; it stays quiet. Is one press the step you meant ("Advance one frame goes": 1/60 s or 1/30 s)? Metal Sonic, Mecha Sonic and a custom skin in the shot step as smoothly as in play.
+29. **Pose and play.** "Pose": a gameplay animation, a cutscene animation and your own animation file in `garrysmod/data/gsa1/anims/knuckles/`. L plays the chosen one's animations, M everyone's (the D-pad on a controller); pause with L and step to the exact frame. Is the speed right? A long list (up to 32) plays one after the other, each blending into the next, and adding more to the end while it plays keeps it going without a jump.
+30. **The cast.** Open the cast panel ("Open the cast panel") and add Tails, Knuckles and others; the number keys 1 to 9 and 0 pick; picking a member's number again drives it.
+    * Metal Sonic, Mecha Sonic and one of your custom skins in the cast look and move (flying, walking, glow, trail) and sound as when they follow you or you play them.
+    * With G-SA1's interaction on, a member that plays live or that you drive, next to an NPC enemy or a hazard, is never knocked back, hurt or attacking.
+    * A member with its sounds off makes no one-shot sounds or voices while it is stepped or posed; a looping sound it started goes on.
+    * Leave photo mode: the cast stays, frozen; "Clear the cast" removes everyone.
+31. **Free Move:** move, lift, turn and resize yourself or a member: it is drawn at the new place with no flicker, and does not vanish when moved far. Faces; heads look at the camera. When you move yourself, your sun shadow hides until you are put back.
+32. **The added entries** (G-SA1's ideas, not your request): field of view and tilt, look at the camera, hide or show, duplicate, drop to the floor, the self-timer picture, composition guides, swap a skin, the light switches. Say which to keep.
+
+**Unchanged, two players and the log**
+
+33. **Unchanged.** Metal Sonic, Mecha Sonic, plain Sonic and plain Super Sonic look and play exactly as before; nothing in your skin folders changed.
+34. **Two players** (if you can): with "Switches shared by everyone" on, one presses a switch and both see what it controls (for example the rings) within a moment; a switch that turns itself off goes off for the other player a moment later. With it off, each player has their own switches.
+35. **The log after a session** has the self-check lines of `skins`, `objects:`, `SET files:` (once, with "page 251"), `SET: No SET (the objects stay)`, `setrow`, `cutscene lines:`, `wheel:`, `animation files: libsa1 motion reader ready (API 1)`, `cast:` (one line for each member, one at the first Free Move) and `photo menu:` (how you opened the menu, and what one press of Advance one frame did). Please send it.
+
+### Not in this beta
+
+* A skin's own separate ring or shoe model files are not used yet: they are listed as other files, and the game's pieces are used where they fit. None of your folders has such files.
+* A cast member you drive runs through G-SA1's rings, item boxes and springs in a copy of its own: a ring it takes stays in your game (its sound plays unless the cast's sounds are off), a box it breaks stays whole for you, and a spring bounces it.
+
+### The new and changed options
+
+| ConVar | Default | Where (Q menu > Options > G-SA1) |
+|---|---|---|
+| `gsa1_skins_super` | 1 | Mods, "All custom skins": "Custom skins can turn Super Sonic" (off: no custom skin turns Super) |
+| `gsa1_skins_upgrades` | 0 | Mods: "Upgrade models on custom skins": 0 "As each skin says", 1 "Only a skin's own pieces", 2 "None" |
+| `gsa1_skins_aura` | 0 | Mods: "A custom skin's Light Speed glow": 0 "Its own aura model when it has one", 1 "Always a glow in the skin's shape" |
+| `gsa1_skins_quills` | 0 | Mods: "Custom skins' quills sway like Sonic's" (off, your answer 38) |
+| `gsa1_skin_<id>_quills` | -1 | Mods, each skin's block: "Quills": -1 "As for every custom skin (the rows above)", 1 "Sway like Sonic's", 0 "Stay still" |
+| `gsa1_set_other_window` | 64 | Objects: "Other objects the game handles at once" (8 to 256) |
+| `gsa1_set_checkpoint` | 1 | Objects, "Checkpoints and switches": "After a respawn, start at the last checkpoint" |
+| `gsa1_set_checkpoint_rings` | 1 | Objects: "Checkpoint restart takes your rings" (off: you keep your rings, which the game never does) |
+| `gsa1_sv_set_switch_shared` | 1 | Objects: "Switches shared by everyone (the server's host or an admin)" |
+| `gsa1_setfile_othermaps` | 0 | SET Files (new page): "Show SETs made for other maps" |
+| `gsa1_setfile_workshop` | 1 | SET Files: "Show SETs from Workshop levels" |
+| `gsa1_sv_setfile` | 1 | SET Files, "Server (the server's host or an admin)": "SET files on this server" |
+| `gsa1_sv_setfile_max` | 4096 | SET Files, server: "Most objects a SET may load" (64 to 4096) |
+| `gsa1_setfile_pick` | 1 | SET Files, "Character Select's SET row": "Offer SETs on Character Select" |
+| `gsa1_setfile_autopick` | 1 | SET Files: "Choose a level's own SET for me when nothing is placed" (off: Character Select starts on No SET) |
+| `gsa1_setfile_anyfile` | 0 | SET Files: "Choose any character's file, whoever you play" |
+| `gsa1_wheel_ev_lines` | 1 | Emote wheel: "Cutscene dialogue in the lists": 0 Off, 1 English, 2 French, 3 Spanish, 4 German |
+| `gsa1_anims` | 1 | Emote wheel, "Animation files": "Read animation files (.saanim) from garrysmod/data/gsa1/anims/<character>/" |
+| `gsa1_anim_fps` | 60 | Emote wheel: "Animation files play at": "60 frames a second" or "30 frames a second" |
+| `gsa1_photo_cast` | 1 | Photo mode, "The cast (advanced photo mode)": "The cast: take control of other characters and give everyone animations in photo mode" |
+| `gsa1_photo_cast_max` | 8 | Photo mode: "Most characters in the shot, you included" (2 to 16) |
+| `gsa1_photo_slot_binds` | 1 | Photo mode: "In photo mode your number keys choose: 1 you, 2-9 the cast, 0 the free camera" |
+| `gsa1_photo_play_key` | 22 (L) | Photo mode: "Play or pause the chosen character's animations (L)" (a key, or "No key") |
+| `gsa1_photo_playall_key` | 23 (M) | Photo mode: "Play or pause everyone's animations together (M)" (a key, or "No key") |
+| `gsa1_photo_pad_dpad` | 1 | Photo mode: "Controller, in photo mode: D-pad left and right choose, up plays the chosen one, down plays everyone" |
+| `gsa1_photo_cast_keep` | 1 | Photo mode: "The cast stays, frozen, when photo mode ends" |
+| `gsa1_photo_cast_view` | 1 | Photo mode: "Cast animations keep playing wherever the camera looks" |
+| `gsa1_photo_cast_sounds` | 1 | Photo mode: "The cast's own sounds (voices, steps)" |
+| `gsa1_photo_follow_dist` | 150 | Photo mode: "The camera's distance from the character you drive" (40 to 600) |
+| `gsa1_photo_move_speed` | 100 | Photo mode: "Free Move speed, units a second" (10 to 1000) |
+| `gsa1_photo_bar` | 1 | Photo mode: "Show the cast bar while the photo menu is open and for 2 seconds after a key" |
+| `gsa1_photo_menu` | 1 | Photo mode, "The photo menu": "The photo menu: Y on the controller or your reload key opens it in photo mode (off: photo mode's keys only)" |
+| `gsa1_photo_menu_pad` | 32768 (Y) | Photo mode: "The controller button that opens the photo menu" |
+| `gsa1_photo_menu_reload` | 1 | Photo mode: "Your reload key (+reload, R on most keyboards: G-SA1's key for the game's Y) opens the photo menu" |
+| `gsa1_photo_menu_key` | 0 | Photo mode: "Another key that opens the photo menu" (a key, or "No key") |
+| `gsa1_photo_menu_size` | 1 | Photo mode: "The photo menu's size" (0.6 to 1.6) |
+| `gsa1_photo_step` | 60 | Photo mode: "Advance one frame goes": 60 "1/60 s: the picture between two of the game's, then the game's", 30 "1/30 s: the game's own pictures" |
+| `gsa1_photo_step_repeat` | 10 | Photo mode: "Holding Advance one frame steps this many frames a second" (1 to 30) |
+| `gsa1_photo_step_sounds` | 0 | Photo mode: "Sounds of stepped frames play (off: stepping is quiet)" |
+| `gsa1_photo_touch` | 0 | Photo mode: "A character you drive in photo mode can push props and hit NPCs (single player; off: it touches nothing, as nothing touches it)" |
+| `gsa1_photo_timer` | 3 | Photo mode, "Added by G-SA1 (not asked for; say which to keep)": "Self-timer picture": "3 seconds" or "10 seconds" |
+| `gsa1_photo_guides` | 0 | Photo mode: "Composition guides": 0 "None", 1 "Thirds", 2 "Centre" |
+| `gsa1_photo_guides_closed` | 0 | Photo mode: "Keep the guides while the photo menu is closed" |
+
+New in a skin.ini: `super_glow` (your answer 52; the custom skins guide, `docs/custom_skins.md`, has the details).
 
 ## What 1.0.0 beta 1b2 changes: custom skins and Mecha Sonic move smoothly, and the welds hold
 
